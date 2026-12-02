@@ -1,8 +1,70 @@
-/* eslint-disable no-await-in-loop -- Migrations must be applied in their numbered order. */
-import { readdir } from "node:fs/promises";
+import { applyMigrations as applyMigratromMigrations, type Db } from "migratrom";
+import type { Client, Transaction } from "@libsql/client";
+import { baselineMigration, migrationDialect } from "../migrations/baseline";
+import { runInTransaction } from "../src/platform/database/client";
 import { connectScriptDatabase } from "./database";
-import type { Client } from "@libsql/client";
-import { hashSha256 } from "../src/platform/security/password";
+
+const historyTable = "__migratron_history__";
+const migrations = [baselineMigration];
+
+function adaptMigrationTransaction(transaction: Transaction): Db {
+	return {
+		async execute(sql) {
+			await transaction.execute(sql);
+		},
+		async queryBool(sql) {
+			const { rows, columns } = await transaction.execute(sql);
+
+			if (rows.length !== 1 || columns.length !== 1) {
+				throw new Error(`Migration check must return one row and one column: ${sql}`);
+			}
+
+			const value = rows[0][0];
+
+			if (value === 1 || value === 1n) return true;
+			if (value === 0 || value === 0n) return false;
+			throw new Error(`Migration check must return a SQLite boolean (0 or 1): ${sql}`);
+		},
+		async queryScalar<T>(sql: string) {
+			const { rows } = await transaction.execute(sql);
+			return rows[0]?.[0] as T | undefined;
+		},
+		async queryRows<T extends Record<string, unknown>>(sql: string) {
+			const { rows } = await transaction.execute(sql);
+			return rows as unknown as T[];
+		},
+		// The fresh-schema check and Migratrom's writes share the same write transaction.
+		withTransaction(run) {
+			return run();
+		},
+	};
+}
+
+async function requireFreshDatabaseOrMigrationHistory(transaction: Transaction) {
+	const { rows } = await transaction.execute({
+		sql: `SELECT EXISTS (
+				SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = ?
+			) AS has_history, EXISTS (
+				SELECT 1 FROM main.sqlite_schema
+				WHERE name NOT GLOB 'sqlite_*' AND (type <> 'table' OR name <> ?)
+			) AS has_schema`,
+		args: [historyTable, historyTable],
+	});
+	const schemaState = rows[0];
+
+	if (!schemaState.has_schema) return;
+
+	if (schemaState.has_history) {
+		const history = await transaction.execute({
+			sql: `SELECT 1 FROM "${historyTable}" WHERE id = ?`,
+			args: [baselineMigration.id],
+		});
+
+		if (history.rows.length) return;
+	}
+
+	throw new Error("The first Migratrom migration requires an empty database. Use a new database.");
+}
 
 export async function migrateDatabase() {
 	const database = connectScriptDatabase();
@@ -15,50 +77,14 @@ export async function migrateDatabase() {
 }
 
 export async function applyMigrations(database: Client) {
-	await database.execute("PRAGMA foreign_keys=ON");
-	await database.execute(
-		"CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL)",
-	);
-	const migrationDirectory = new URL("../migrations/", import.meta.url);
-	const migrationNames = (await readdir(migrationDirectory))
-		.filter((filename) => filename.endsWith(".sql"))
-		.sort();
-
-	for (const migrationName of migrationNames) {
-		const migrationSql = await Bun.file(new URL(migrationName, migrationDirectory)).text();
-		const checksum = await hashSha256(migrationSql);
-		const applied = await database.execute({
-			sql: "SELECT checksum FROM schema_migrations WHERE name=?",
-			args: [migrationName],
+	return runInTransaction(database, async (transaction) => {
+		await requireFreshDatabaseOrMigrationHistory(transaction);
+		return applyMigratromMigrations(migrations, {
+			db: adaptMigrationTransaction(transaction),
+			dialect: migrationDialect,
+			historyTable,
 		});
-
-		if (applied.rows.length) {
-			if (applied.rows[0].checksum !== checksum) {
-				throw new Error(
-					`Migration ${migrationName} changed after it was applied. Create a new migration instead.`,
-				);
-			}
-
-			continue;
-		}
-
-		const transactionDatabase = await database.transaction("write");
-
-		try {
-			await transactionDatabase.executeMultiple(migrationSql);
-			await transactionDatabase.execute({
-				sql: "INSERT INTO schema_migrations (name,checksum,applied_at) VALUES (?,?,?)",
-				args: [migrationName, checksum, Date.now()],
-			});
-			await transactionDatabase.commit();
-			console.log(`Applied ${migrationName}`);
-		} catch (error) {
-			await transactionDatabase.rollback();
-			throw error;
-		} finally {
-			transactionDatabase.close();
-		}
-	}
+	});
 }
 
 if (import.meta.main) {

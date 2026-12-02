@@ -64,12 +64,10 @@ describe("development database reset", () => {
 			const chunks = await fixture.database.execute("SELECT COUNT(*) AS count FROM blob_chunks");
 			expect(chunks.rows[0].count).toBe(0);
 			const migrations = await fixture.database.execute(
-				"SELECT name FROM schema_migrations ORDER BY name",
+				"SELECT id, parent_id FROM __migratron_history__ ORDER BY id",
 			);
-			expect(migrations.rows.map((migration) => migration.name)).toEqual([
-				"0001_initial.sql",
-				"0002_sent_recipient_metadata.sql",
-			]);
+			const migrationHistory = migrations.rows.map(({ id, parent_id }) => ({ id, parent_id }));
+			expect(migrationHistory).toEqual([{ id: 1, parent_id: null }]);
 			const foreignKeyViolations = await fixture.database.execute("PRAGMA foreign_key_check");
 			expect(foreignKeyViolations.rows).toHaveLength(0);
 			const setup = await fixture.invokeRpc(

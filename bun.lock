@@ -34,6 +34,7 @@
       },
       "devDependencies": {
         "@types/sanitize-html": "^2.16.2",
+        "migratrom": "0.0.6",
       },
     },
     "backend/contracts": {
@@ -672,6 +673,8 @@
     "lz-string": ["lz-string@1.5.0", "", { "bin": { "lz-string": "bin/bin.js" } }, "sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ=="],
 
     "magic-string": ["magic-string@1.4.3", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-z12OxmaPGE0F4xlpGdjuAUckipLpQlTAuAmyGhNoD7ODpYUzvDfvtxUbjM/jwznyP178oju/KDdyi220wNJ0RQ=="],
+
+    "migratrom": ["migratrom@0.0.6", "", { "peerDependencies": { "libsql": "^0.5.29", "postgres": "^3.4.0" }, "optionalPeers": ["libsql", "postgres"] }, "sha512-9HObNZUTSvr7ZGhBr4kDJZu/UPyWnOrlT1X3heK2cWMWfddNgbXIcBTcpJJByQa2mmZg5RiT5rhUg9dLWVqWOg=="],
 
     "miniflare": ["miniflare@5.20261012.0-beta", "", { "dependencies": { "@cspotcode/source-map-support": "0.8.1", "sharp": "0.35.5", "undici": "7.29.1", "workerd": "1.20261012.1", "ws": "8.21.0", "youch": "4.1.0-beta.10" } }, "sha512-Cjrs+vHHQ7krLO4HYELYpYBJBuMhcnNZD/Z5z/UcQSnFqWSQY3DhtTCFalXgI1/yO1iK+YrRKK8EYkumrEopxg=="],
 

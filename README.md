@@ -111,7 +111,7 @@ Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `bun --env-file=.dev.vars run dev`            | Apply migrations and start the one-port development app.                                             |
 | `bun dev:app`                                 | Start Vite/Workers without applying migrations.                                                      |
-| `bun --env-file=.dev.vars run db:migrate`     | Apply pending, checksum-verified SQL migrations.                                                     |
+| `bun --env-file=.dev.vars run db:migrate`     | Apply pending, checksum-verified Migratrom migrations.                                               |
 | `bun lint`                                    | Run linting, formatting checks, import-boundary checks, TypeScript, and Svelte checks.               |
 | `bun check`                                   | Run import-boundary and type checks.                                                                 |
 | `bun test`                                    | Run backend and frontend-source tests.                                                               |
@@ -121,6 +121,8 @@ Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development
 | `bun --env-file=.dev.vars run db:maintenance` | Remove expired sessions/login counters and old unreferenced uploads; mark interrupted sends unknown. |
 
 Integration tests use isolated in-memory libSQL fixtures, not your configured cloud database. Browser verification scenarios are documented in the [end-to-end checklist](frontend/tests/e2e/README.md).
+
+The first Migratrom run requires an empty database. If you used the previous SQL migration runner, point `.dev.vars` at a new database or explicitly reset a disposable development database.
 
 To **delete all application data** in a disposable development database and reapply migrations:
 
@@ -136,7 +138,7 @@ The reset command reads the root `.dev.vars` directly and requires a Turso Cloud
 backend/
   contracts/       Shared schemas and RPC types
   docs/            Architecture and operations
-  migrations/      Numbered SQL migrations
+  migrations/      Typed Migratrom migrations
   scripts/         Development, database, and maintenance tools
   src/
     modules/       Identity, organizations, domains, mailboxes, mail, audit

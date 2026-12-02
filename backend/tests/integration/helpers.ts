@@ -1,5 +1,6 @@
 import { createClient } from "@libsql/client";
 import { Encoder, Decoder } from "cbor-x";
+import { applyMigrations } from "../../scripts/migrate";
 import { createApp } from "../../src/app";
 import { completeInstanceSetup } from "../../src/modules/identity/service";
 import { createOrganization } from "../../src/modules/organizations/service";
@@ -20,14 +21,7 @@ export async function createTestFixture(
 	initialize = true,
 ) {
 	const database = createClient({ url: "file::memory:" });
-	await database.executeMultiple(
-		await Bun.file(new URL("../../migrations/0001_initial.sql", import.meta.url)).text(),
-	);
-	await database.executeMultiple(
-		await Bun.file(
-			new URL("../../migrations/0002_sent_recipient_metadata.sql", import.meta.url),
-		).text(),
-	);
+	await applyMigrations(database);
 	let sessionToken = "";
 	let admin: User | null = null;
 
