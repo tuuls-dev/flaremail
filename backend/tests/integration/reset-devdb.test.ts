@@ -56,7 +56,7 @@ describe("development database reset", () => {
 				},
 				'CREATE TABLE "quoted""table" (id INTEGER PRIMARY KEY, mailbox_id TEXT REFERENCES mailboxes(id))',
 			]);
-			await resetDatabase(fixture.database);
+			await resetDatabase(fixture.database, fixture.rebuildSchema);
 			const status = await fixture.invokeRpc("instance.status", {}, { token: "" });
 			expect(status.body.result).toEqual({ initialized: false, name: "Flaremail" });
 			const users = await fixture.database.execute("SELECT COUNT(*) AS count FROM users");
@@ -82,7 +82,7 @@ describe("development database reset", () => {
 			);
 			expect(setup.body.error).toBeUndefined();
 			expect(setup.response.headers.get("set-cookie")).toContain("flaremail_session=");
-			await resetDatabase(fixture.database);
+			await resetDatabase(fixture.database, fixture.rebuildSchema);
 			const repeatedStatus = await fixture.invokeRpc("instance.status", {}, { token: "" });
 			expect(repeatedStatus.body.result).toEqual({ initialized: false, name: "Flaremail" });
 		} finally {
@@ -96,7 +96,9 @@ describe("development database reset", () => {
 			await fixture.database.executeMultiple(
 				"CREATE TABLE cycle_a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES cycle_b(id)); CREATE TABLE cycle_b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES cycle_a(id));",
 			);
-			await expect(resetDatabase(fixture.database)).rejects.toThrow("circular table dependencies");
+			await expect(resetDatabase(fixture.database, fixture.rebuildSchema)).rejects.toThrow(
+				"circular table dependencies",
+			);
 			const users = await fixture.database.execute("SELECT COUNT(*) AS count FROM users");
 			expect(users.rows[0].count).toBe(1);
 			const cycleTables = await fixture.database.execute(

@@ -1,5 +1,11 @@
 import { createClient } from "@libsql/client";
+import { onTestFinished } from "bun:test";
 import { Encoder, Decoder } from "cbor-x";
+import Database from "libsql";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { applyMigrations } from "../../scripts/migrate";
 import { createApp } from "../../src/app";
 import { completeInstanceSetup } from "../../src/modules/identity/service";
@@ -20,8 +26,17 @@ export async function createTestFixture(
 	},
 	initialize = true,
 ) {
-	const database = createClient({ url: "file::memory:" });
-	await applyMigrations(database);
+	const directory = mkdtempSync(join(tmpdir(), "flaremail-test-"));
+	const databasePath = join(directory, "fixture.sqlite");
+	const migrationDatabase = new Database(databasePath);
+	const database = createClient({ url: pathToFileURL(databasePath).href, concurrency: 1 });
+	onTestFinished(() => {
+		if (!database.closed) database.close();
+		migrationDatabase.close();
+		rmSync(directory, { recursive: true, force: true });
+	});
+	const rebuildSchema = () => applyMigrations(migrationDatabase);
+	await rebuildSchema();
 	let sessionToken = "";
 	let admin: User | null = null;
 
@@ -78,6 +93,7 @@ export async function createTestFixture(
 
 	return {
 		database,
+		rebuildSchema,
 		admin,
 		application,
 		invokeRpc,
