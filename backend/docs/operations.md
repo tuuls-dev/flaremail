@@ -36,10 +36,6 @@ Run these steps from the root of a checkout of the version you plan to deploy. F
 
    Keep `.data/admin.env` local. The Worker needs only the Turso URL and token. The bootstrap command uses the same setup service as `/instance/setup` and refuses to initialize an instance that already has an administrator.
 
-The switch to Migratrom is a breaking change. If your instance used the previous SQL migration runner, follow the steps above with a **new, empty Turso database**. The new runner rejects the old schema without changing it; it does not import existing data or migration history. Switch the Worker to the new database credentials when you deploy.
-
-For subsequent updates to a Migratrom-managed database, verify a Turso restore point and run `db:migrate` with the intended production database credentials before deploying code that depends on new migrations. Migrations are an explicit operator step.
-
 ### Deploy with Wrangler
 
 1. In your copy of `wrangler.jsonc`, set `name` to the Worker name you want in your Cloudflare account. Keep `SEND_MODE` set to `simulate` during initial setup.
