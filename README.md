@@ -194,4 +194,4 @@ Follow [AGENTS.md](AGENTS.md): use verb-led function names and meaningful variab
 
 ## License
 
-Flaremail is licensed under the [GNU Affero General Public License v3.0 only](LICENSE). If you deploy a modified version, prominently offer its users the corresponding source for the version they use, at no charge. For example, link to the matching source release or archive from the sign-in page. [AGPL-3.0-only, section 13](https://spdx.org/licenses/AGPL-3.0-only.html#licenseText)
+Flaremail is licensed under the [GNU Affero General Public License v3.0 only](LICENSE).
