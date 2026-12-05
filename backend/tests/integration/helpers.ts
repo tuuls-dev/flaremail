@@ -1,5 +1,12 @@
 import { createClient } from "@libsql/client";
+import { onTestFinished } from "bun:test";
 import { Encoder, Decoder } from "cbor-x";
+import Database from "libsql";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { applyMigrations } from "../../scripts/migrate";
 import { createApp } from "../../src/app";
 import { completeInstanceSetup } from "../../src/modules/identity/service";
 import { createOrganization } from "../../src/modules/organizations/service";
@@ -19,15 +26,17 @@ export async function createTestFixture(
 	},
 	initialize = true,
 ) {
-	const database = createClient({ url: "file::memory:" });
-	await database.executeMultiple(
-		await Bun.file(new URL("../../migrations/0001_initial.sql", import.meta.url)).text(),
-	);
-	await database.executeMultiple(
-		await Bun.file(
-			new URL("../../migrations/0002_sent_recipient_metadata.sql", import.meta.url),
-		).text(),
-	);
+	const directory = mkdtempSync(join(tmpdir(), "flaremail-test-"));
+	const databasePath = join(directory, "fixture.sqlite");
+	const migrationDatabase = new Database(databasePath);
+	const database = createClient({ url: pathToFileURL(databasePath).href, concurrency: 1 });
+	onTestFinished(() => {
+		if (!database.closed) database.close();
+		migrationDatabase.close();
+		rmSync(directory, { recursive: true, force: true });
+	});
+	const rebuildSchema = () => applyMigrations(migrationDatabase);
+	await rebuildSchema();
 	let sessionToken = "";
 	let admin: User | null = null;
 
@@ -84,6 +93,7 @@ export async function createTestFixture(
 
 	return {
 		database,
+		rebuildSchema,
 		admin,
 		application,
 		invokeRpc,

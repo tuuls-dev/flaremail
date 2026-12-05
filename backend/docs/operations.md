@@ -36,8 +36,6 @@ Run these steps from the root of a checkout of the version you plan to deploy. F
 
    Keep `.data/admin.env` local. The Worker needs only the Turso URL and token. The bootstrap command uses the same setup service as `/instance/setup` and refuses to initialize an instance that already has an administrator.
 
-For updates, verify a Turso restore point and run `db:migrate` with the intended production database credentials before deploying code that depends on new migrations. Migrations are an explicit operator step.
-
 ### Deploy with Wrangler
 
 1. In your copy of `wrangler.jsonc`, set `name` to the Worker name you want in your Cloudflare account. Keep `SEND_MODE` set to `simulate` during initial setup.
@@ -82,4 +80,4 @@ Run `bun db:maintenance` periodically against the intended database. It removes 
 
 Worker logs and traces are enabled. Structured application events avoid message bodies, passwords, raw MIME, and tokens. Provider IDs may appear in send-recovery logs. Review operational limits and log sampling as traffic grows.
 
-Migrations store checksums and refuse modified applied files. Add a new numbered migration for any schema change. Take or verify a Turso restore point before production migrations; do not run destructive repair against a shared database.
+Migratrom verifies the checksums of applied migrations. For a schema change, add a new [typed SQLite migration](https://migratrom.org/guides/sqlite-js/) with a unique ID and the previous migration as its parent, then register it in `backend/scripts/migrate.ts`. Do not edit an applied migration. Take or verify a Turso restore point before production migrations; do not run destructive repair against a shared database.

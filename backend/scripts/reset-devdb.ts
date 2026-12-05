@@ -2,7 +2,7 @@
 import { parseEnv } from "node:util";
 import type { Client, Transaction } from "@libsql/client";
 import { connectScriptDatabase } from "./database";
-import { applyMigrations } from "./migrate";
+import { migrateDatabase } from "./migrate";
 
 export function parseDevelopmentDatabaseConfiguration(
 	configurationText: string,
@@ -93,7 +93,7 @@ async function dropApplicationTables(transactionDatabase: Transaction) {
 	}
 }
 
-export async function resetDatabase(database: Client) {
+export async function resetDatabase(database: Client, rebuildSchema: () => Promise<unknown>) {
 	const transactionDatabase = await database.transaction("write");
 
 	try {
@@ -106,7 +106,7 @@ export async function resetDatabase(database: Client) {
 		transactionDatabase.close();
 	}
 
-	await applyMigrations(database);
+	await rebuildSchema();
 }
 
 if (import.meta.main) {
@@ -121,7 +121,7 @@ if (import.meta.main) {
 	console.log(`Resetting development database: ${databaseHostname}`);
 
 	try {
-		await resetDatabase(database);
+		await resetDatabase(database, () => migrateDatabase(configuration));
 		console.log("Development database reset. Open /instance/setup to create your instance again.");
 	} finally {
 		database.close();
