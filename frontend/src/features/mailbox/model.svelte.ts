@@ -9,6 +9,7 @@ import type {
 } from "@flaremail/contracts";
 import { query, mutate, describeError, RpcError } from "../../sdk/client";
 import { toast } from "svelte-sonner";
+import { canSelectDraft, runDraftBatch, type DraftBatch } from "./draft-actions";
 export type MailScope = {
 	orgId: string;
 	mailboxId: string;
@@ -40,7 +41,14 @@ export class MailboxModel {
 	errorMessage = $state("");
 	threadError = $state("");
 	selected = $state<string[]>([]);
+	selectedDraftIds = $state<string[]>([]);
+	selectableDrafts = $derived(this.drafts.filter(canSelectDraft));
+	selectedDrafts = $derived(
+		this.selectableDrafts.filter((draft) => this.selectedDraftIds.includes(draft.id)),
+	);
+	draftBatchRunning = $state(false);
 	scope: MailScope | null = null;
+	private draftViewVersion = 0;
 	private requestVersion = 0;
 	private threadVersion = 0;
 	private activeController: AbortController | null = null;
@@ -62,12 +70,15 @@ export class MailboxModel {
 		}
 
 		if (changedList) {
+			this.draftViewVersion++;
 			this.offset = 0;
 			this.selected = [];
+			this.selectedDraftIds = [];
 			this.items = [];
 		}
 
 		if (changedMailbox) {
+			this.drafts = [];
 			this.labels = [];
 			this.messages = [];
 			this.counts = { inbox: 0, unread: 0, drafts: 0, starred: 0, sent: 0, trash: 0 };
@@ -149,6 +160,7 @@ export class MailboxModel {
 			this.counts = counts;
 			this.labels = labels;
 			this.drafts = drafts;
+			this.selectedDraftIds = this.selectedDrafts.map((draft) => draft.id);
 
 			await this.refreshOpenConversation(refreshConversation);
 
@@ -255,6 +267,53 @@ export class MailboxModel {
 		this.selected =
 			this.selected.length === this.items.length ? [] : this.items.map((item) => item.threadId);
 	}
+	toggleDraftSelection(draft: Draft) {
+		if (!canSelectDraft(draft) || this.draftBatchRunning) {
+			return;
+		}
+
+		this.selectedDraftIds = this.selectedDraftIds.includes(draft.id)
+			? this.selectedDraftIds.filter((selectedId) => selectedId !== draft.id)
+			: this.selectedDraftIds.concat(draft.id);
+	}
+	selectAllDrafts() {
+		this.selectedDraftIds =
+			this.selectedDrafts.length === this.selectableDrafts.length
+				? []
+				: this.selectableDrafts.map((draft) => draft.id);
+	}
+	async actOnDraftBatch(batch: DraftBatch) {
+		const viewVersion = this.draftViewVersion;
+		const isCurrentScope = () =>
+			this.scope?.mailboxId === batch.mailboxId &&
+			this.scope.folder === "drafts" &&
+			viewVersion === this.draftViewVersion;
+
+		if (this.draftBatchRunning || !isCurrentScope()) {
+			return runDraftBatch(batch, () => false);
+		}
+
+		this.draftBatchRunning = true;
+		this.selectedDraftIds = [];
+
+		try {
+			const outcomes = await runDraftBatch(batch, isCurrentScope);
+
+			if (this.scope?.mailboxId === batch.mailboxId) {
+				const removedIds = new Set(
+					outcomes
+						.filter((outcome) => outcome.status === "sent" || outcome.status === "discarded")
+						.map((outcome) => outcome.id),
+				);
+				this.drafts = this.drafts.filter((draft) => !removedIds.has(draft.id));
+				await this.refreshMailbox(false, false);
+			}
+
+			return outcomes;
+		} finally {
+			this.draftBatchRunning = false;
+		}
+	}
 	async updateThreads(
 		threadIds: string[],
 		changes: Omit<Params<"mail.update">, "mailboxId" | "threadIds">,
@@ -321,6 +380,7 @@ export class MailboxModel {
 		await this.refreshMailbox(true);
 	}
 	destroy() {
+		this.scope = null;
 		this.activeController?.abort();
 		this.requestVersion++;
 		this.threadVersion++;

@@ -3,12 +3,20 @@
 	import { searchParams } from "sv-router";
 	import type { DraftInput, Draft, Message, Attachment } from "@flaremail/contracts";
 	import Icon from "../../components/ui/Icon.svelte";
+	import Checkbox from "../../components/ui/Checkbox.svelte";
 	import Dialog from "../../components/ui/Dialog.svelte";
 	import Popover from "../../components/ui/Popover.svelte";
 	import BrandLink from "../../components/ui/BrandLink.svelte";
 	import Sidebar from "../workspace/Sidebar.svelte";
 	import Conversation from "./Conversation.svelte";
 	import MessageRow from "./MessageRow.svelte";
+	import DraftBatchDialog from "./DraftBatchDialog.svelte";
+	import {
+		canSelectDraft,
+		prepareDraftBatch,
+		type DraftAction,
+		type DraftBatch,
+	} from "./draft-actions";
 	import Composer from "../compose/Composer.svelte";
 	import { createEmptyDraft, createReplyDraft } from "../compose/create-draft";
 	import { MailboxModel } from "./model.svelte";
@@ -34,6 +42,7 @@
 	let helpOpen = $state(false);
 	let labelOpen = $state(false);
 	let mobileNavOpen = $state(false);
+	let draftBatch = $state.raw<DraftBatch | null>(null);
 	let labelName = $state("");
 	let labelColor = $state("#7774cf");
 	let labelError = $state("");
@@ -41,6 +50,13 @@
 	const orgId = $derived.by(() => route.params.orgId ?? "");
 	const mailboxId = $derived.by(() => route.params.mailboxId ?? "");
 	const folder = $derived.by(() => route.params.folder ?? "inbox");
+	const isDraftFolder = $derived.by(() => folder === "drafts");
+	const selectionCount = $derived.by(() =>
+		isDraftFolder ? model.selectedDrafts.length : model.selected.length,
+	);
+	const selectableCount = $derived.by(() =>
+		isDraftFolder ? model.selectableDrafts.length : model.items.length,
+	);
 	const threadId = $derived.by(() => route.params.threadId ?? "");
 	const searchQuery = $derived.by(() => readSearchQuery());
 	const labelId = $derived.by(() => readSelectedLabelId());
@@ -71,6 +87,10 @@
 	$effect(() => {
 		const scope = { orgId, mailboxId, folder, search: searchQuery, labelId, threadId };
 		untrack(() => {
+			if (draftBatch && (draftBatch.mailboxId !== mailboxId || !isDraftFolder)) {
+				draftBatch = null;
+			}
+
 			if (searchText.trim() !== searchQuery) {
 				searchText = searchQuery;
 			}
@@ -94,6 +114,12 @@
 	function refreshOnFocus() {
 		if (document.visibilityState === "visible") {
 			void model.refreshMailbox();
+		}
+	}
+
+	function reviewDraftBatch(action: DraftAction) {
+		if (model.selectedDrafts.length && !model.draftBatchRunning) {
+			draftBatch = prepareDraftBatch(action, mailboxId, model.selectedDrafts);
 		}
 	}
 
@@ -213,7 +239,9 @@
 	}
 
 	function shouldIgnoreShortcut(event: KeyboardEvent) {
-		const hasOpenOverlay = [composeDraft, helpOpen, labelOpen, mobileNavOpen].some(Boolean);
+		const hasOpenOverlay = [composeDraft, helpOpen, labelOpen, mobileNavOpen, draftBatch].some(
+			Boolean,
+		);
 		return [hasOpenOverlay, hasOpenShortcutOverlay(), isTypingTarget(event.target)].some(Boolean);
 	}
 
@@ -354,15 +382,25 @@
 					>
 				</div>
 				<div class="list-toolbar">
-					<label class="select-all"
-						><input
-							type="checkbox"
-							checked={model.items.length > 0 && model.selected.length === model.items.length}
-							onchange={() => model.selectAll()}
-							aria-label="Select all conversations"
-						/><Icon name="chevronDown" size={12} /></label
-					>{#if model.selected.length}<span class="selection-count"
-							>{model.selected.length} selected</span
+					<Checkbox
+						label={isDraftFolder ? "Select all drafts" : "Select all conversations"}
+						checked={selectableCount > 0 && selectionCount === selectableCount}
+						indeterminate={selectionCount > 0 && selectionCount < selectableCount}
+						disabled={!selectableCount ||
+							model.loading ||
+							Boolean(model.errorMessage) ||
+							(isDraftFolder && model.draftBatchRunning)}
+						onchange={() => (isDraftFolder ? model.selectAllDrafts() : model.selectAll())}
+					/>
+					{#if selectionCount && isDraftFolder}
+						<span class="selection-count">{selectionCount} selected</span>
+						<button class="button small draft-action" onclick={() => reviewDraftBatch("send")}>
+							<Icon name="send" size={13} />Send selected
+						</button>
+						<button class="button small draft-action" onclick={() => reviewDraftBatch("discard")}>
+							<Icon name="trash" size={13} />Discard selected
+						</button>
+					{:else if selectionCount}<span class="selection-count">{selectionCount} selected</span
 						><button
 							class="icon-button"
 							aria-label="Archive selected conversations"
@@ -396,15 +434,15 @@
 							>{#snippet trigger()}<Icon
 									name="more"
 									size={17}
-								/>{/snippet}{#snippet children()}<button
-									class="menu-item"
-									onclick={() => {
-										const unreadThreadIds = model.items
-											.filter((item) => item.unread)
-											.map((item) => item.threadId);
-										void model.updateThreads(unreadThreadIds, { unread: false });
-									}}><Icon name="checks" size={15} />Mark this page read</button
-								><button class="menu-item" onclick={() => (helpOpen = true)}
+								/>{/snippet}{#snippet children()}{#if !isDraftFolder}<button
+										class="menu-item"
+										onclick={() => {
+											const unreadThreadIds = model.items
+												.filter((item) => item.unread)
+												.map((item) => item.threadId);
+											void model.updateThreads(unreadThreadIds, { unread: false });
+										}}><Icon name="checks" size={15} />Mark this page read</button
+									>{/if}<button class="menu-item" onclick={() => (helpOpen = true)}
 									><Icon name="command" size={15} />Keyboard shortcuts</button
 								>{#if labelId}<button
 										class="menu-item"
@@ -435,20 +473,36 @@
 									<span></span>
 									<div><i></i><b></b><em></em></div>
 								</div>{/each}
-						</div>{:else if folder === "drafts"}{#each model.drafts as draft (draft.id)}<button
-								class="draft-row"
-								onclick={() => openDraft(draft)}
-								><span class="draft-icon"><Icon name="draft" size={18} /></span><span
-									><b>{draft.subject || "Untitled draft"}</b><small
-										>{draft.to.join(", ") || "No recipients yet"}</small
-									><em>{draft.text}</em></span
-								><time
-									>{new Date(draft.updatedAt).toLocaleDateString([], {
-										month: "short",
-										day: "numeric",
-									})}</time
-								></button
-							>{:else}<div class="list-empty">
+						</div>{:else if isDraftFolder}{#each model.drafts as draft (draft.id)}
+							<div class="draft-row" class:selected={model.selectedDraftIds.includes(draft.id)}>
+								<Checkbox
+									label={`Select draft ${draft.subject || "Untitled draft"}`}
+									checked={model.selectedDraftIds.includes(draft.id)}
+									disabled={!canSelectDraft(draft) || model.draftBatchRunning}
+									onchange={() => model.toggleDraftSelection(draft)}
+								/>
+								<button class="draft-row-content" onclick={() => openDraft(draft)}>
+									<span class="draft-icon"><Icon name="draft" size={18} /></span>
+									<span class="draft-details">
+										<b>{draft.subject || "Untitled draft"}</b>
+										<small
+											>{[...draft.to, ...draft.cc, ...draft.bcc].join(", ") ||
+												"No recipients yet"}</small
+										>
+										<em>{draft.text}</em>
+									</span>
+									{#if canSelectDraft(draft)}
+										<time
+											>{new Date(draft.updatedAt).toLocaleDateString([], {
+												month: "short",
+												day: "numeric",
+											})}</time
+										>
+									{:else}<span class="draft-status"
+											>{draft.sendStatus === "pending" ? "Sending…" : "Send locked"}</span
+										>{/if}
+								</button>
+							</div>{:else}<div class="list-empty">
 								<Icon name="draft" size={34} />
 								<h2>No drafts</h2>
 								<button class="button small" onclick={openCompose}>Compose</button>
@@ -532,6 +586,14 @@
 				void model.refreshMailbox();
 			}}
 		/>{/key}{/if}
+{#if draftBatch}
+	{@const batch = draftBatch}
+	<DraftBatchDialog
+		{batch}
+		onconfirm={() => model.actOnDraftBatch(batch)}
+		onclose={() => (draftBatch = null)}
+	/>
+{/if}
 <Dialog bind:open={helpOpen} title="Keyboard shortcuts" description=""
 	><div class="shortcut-list">
 		{#each shortcuts as shortcut}<div>
@@ -714,24 +776,15 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 0 15px;
-		height: 43px;
+		padding: 0 12px 0 8px;
+		min-height: 45px;
 		border-bottom: 1px solid var(--color-border);
 		flex-shrink: 0;
 	}
-	.select-all {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		color: var(--color-faint);
-		margin-right: 10px;
-		cursor: pointer;
-	}
-	.select-all input {
-		width: 13px;
-		height: 13px;
-		margin: 0;
-		accent-color: var(--color-primary);
+	.draft-action {
+		white-space: nowrap;
+		gap: 4px;
+		padding-inline: 6px;
 	}
 	.list-mode,
 	.selection-count {
@@ -818,20 +871,30 @@
 	}
 	.draft-row {
 		display: flex;
-		align-items: flex-start;
-		gap: 12px;
-		width: 100%;
-		border: 0;
+		align-items: center;
+		padding-left: 8px;
 		border-bottom: 1px solid var(--color-border);
-		padding: 22px;
-		text-align: left;
 		background: var(--color-surface);
-		color: var(--color-text);
 	}
 	.draft-row:hover {
 		background: var(--color-surface-subtle);
 	}
-	.draft-row > span:nth-child(2) {
+	.draft-row.selected {
+		background: var(--color-selection);
+	}
+	.draft-row-content {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		min-width: 0;
+		flex: 1;
+		border: 0;
+		padding: 22px 16px 22px 8px;
+		text-align: left;
+		background: transparent;
+		color: var(--color-text);
+	}
+	.draft-details {
 		flex: 1;
 		min-width: 0;
 	}
@@ -854,6 +917,9 @@
 		font-size: 10px;
 		color: var(--color-muted);
 		margin-top: 4px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.draft-row em {
 		font-size: 10px;
@@ -865,7 +931,8 @@
 		text-overflow: ellipsis;
 		margin-top: 6px;
 	}
-	.draft-row time {
+	.draft-row time,
+	.draft-status {
 		font-size: 9px;
 		color: var(--color-faint);
 	}

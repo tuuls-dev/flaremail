@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MessageSummary } from "@flaremail/contracts";
+	import Checkbox from "../../components/ui/Checkbox.svelte";
 	import Icon from "../../components/ui/Icon.svelte";
 	let {
 		message,
@@ -60,11 +61,10 @@
 	data-thread-id={message.threadId}
 >
 	<div class="select-area">
-		<input
-			type="checkbox"
+		<Checkbox
 			checked={selected}
 			onchange={ontoggle}
-			aria-label={`Select conversation ${message.subject || "No subject"}`}
+			label={`Select conversation ${message.subject || "No subject"}`}
 		/>
 	</div>
 	<a onfocus={onfocusrow} {href} class="message-link" aria-current={active ? "page" : undefined}>
@@ -126,20 +126,8 @@
 		background: var(--color-primary);
 	}
 	.select-area {
-		padding-left: 16px;
+		padding-left: 8px;
 		display: flex;
-	}
-	.select-area input {
-		width: 13px;
-		height: 13px;
-		accent-color: var(--color-primary);
-		cursor: pointer;
-		opacity: 0;
-	}
-	.message-row:hover input,
-	.message-row:focus-within input,
-	.message-row.selected input {
-		opacity: 1;
 	}
 	.message-link {
 		flex: 1;
@@ -280,11 +268,8 @@
 		background: color-mix(in srgb, var(--label-color) 10%, transparent);
 	}
 	@media (max-width: 600px) {
-		.select-area input {
-			opacity: 1;
-		}
 		.select-area {
-			padding-left: 10px;
+			padding-left: 4px;
 		}
 		.message-link {
 			padding-left: 10px;

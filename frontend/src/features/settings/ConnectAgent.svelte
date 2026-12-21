@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 	import type { AgentConsent } from "@flaremail/contracts";
 	import AuthLayout from "../../app/layouts/AuthLayout.svelte";
+	import Checkbox from "../../components/ui/Checkbox.svelte";
 	import Login from "../auth/Login.svelte";
 	import { authState } from "../auth/state.svelte";
 
@@ -98,8 +99,8 @@
 				{#each consent.mailboxes as mailbox (mailbox.mailboxId)}
 					<fieldset disabled={submitting}>
 						<legend>{mailbox.address}</legend>
-						<label><input type="checkbox" bind:checked={mailbox.read} /> Read and search</label>
-						<label><input type="checkbox" bind:checked={mailbox.draft} /> Save drafts</label>
+						<Checkbox label="Read and search" showLabel bind:checked={mailbox.read} />
+						<Checkbox label="Save drafts" showLabel bind:checked={mailbox.draft} />
 					</fieldset>
 				{:else}
 					<p>You do not have an inbox to connect.</p>
@@ -128,12 +129,6 @@
 		border-radius: 8px;
 		min-width: 0;
 		overflow-wrap: anywhere;
-	}
-	fieldset label {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		margin-right: 16px;
 	}
 	.actions {
 		display: flex;
