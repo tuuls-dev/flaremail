@@ -3,6 +3,7 @@ import { id, name, email, password, sessionSchema } from "./identity.ts";
 import { organizationSchema, memberSchema, auditSchema } from "./organizations.ts";
 import { domainSchema } from "./domains.ts";
 import { mailboxSchema, grantSchema } from "./mailboxes.ts";
+import { agentConnectionSchema, agentGrantSchema } from "./agent-connections.ts";
 import {
 	attachmentSchema,
 	labelSchema,
@@ -26,6 +27,13 @@ const mailbox = z.object({ mailboxId: id });
 export const queries = {
 	"instance.status": defineMethod(empty, z.object({ initialized: z.boolean(), name: z.string() })),
 	"auth.session": defineMethod(empty, sessionSchema.nullable()),
+	"agents.list": defineMethod(
+		empty,
+		z.object({
+			endpoint: z.string().nullable(),
+			connections: z.array(agentConnectionSchema),
+		}),
+	),
 	"workspace.list": defineMethod(
 		empty,
 		z.object({ organizations: z.array(organizationSchema), mailboxes: z.array(mailboxSchema) }),
@@ -76,6 +84,8 @@ export const queries = {
 	),
 } as const;
 export const mutations = {
+	"agents.revoke": defineMethod(z.object({ connectionId: id }), ok),
+	"agents.reduceGrant": defineMethod(z.object({ connectionId: id, grant: agentGrantSchema }), ok),
 	"instance.setup": defineMethod(
 		z.object({ instanceName: name, name, email, password }),
 		sessionSchema,

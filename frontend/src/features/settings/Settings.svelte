@@ -6,6 +6,7 @@
 	import { toast } from "svelte-sonner";
 	import { setTheme } from "./theme.svelte";
 	import { navigate } from "../../app/router";
+	import AgentConnections from "./AgentConnections.svelte";
 	const initialDisplayName = authState.session?.user.name ?? "";
 	let displayName = $state(initialDisplayName);
 	let currentPassword = $state("");
@@ -107,6 +108,7 @@
 				</div>
 			</form>
 		</section>
+		{#if !authState.session?.user.mustChangePassword}<AgentConnections />{/if}
 		<section>
 			<div class="section-title">
 				<Icon name="sun" />

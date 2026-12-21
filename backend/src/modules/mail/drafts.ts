@@ -46,7 +46,7 @@ export const findDraft = (database: Executor, id: string, mailboxId: string, use
 		userId,
 	]);
 
-export async function getDraft(database: Database, user: User | null, input: Params<"drafts.get">) {
+export async function getDraft(database: Executor, user: User | null, input: Params<"drafts.get">) {
 	await requireMailbox(database, user, input.mailboxId);
 	const record = await findDraft(database, input.id, input.mailboxId, user!.id);
 
@@ -87,60 +87,60 @@ export async function saveDraft(
 	input: Params<"drafts.save">,
 ) {
 	await requireMailbox(database, user, input.mailboxId);
-	await runInTransaction(database, async (transactionDatabase) => {
-		await assertDraftEditable(transactionDatabase, input.id);
-
-		for (const blobId of input.attachmentIds) {
-			const blob = await findRecord(
-				transactionDatabase,
-				"SELECT id FROM blobs WHERE id=? AND mailbox_id=? AND owner_id=? AND draft_id=?",
-				[blobId, input.mailboxId, user!.id, input.id],
-			);
-
-			if (!blob) {
-				throw new AppError("VALIDATION", "An attachment does not belong to this draft.");
-			}
-		}
-
-		const values = [
-			JSON.stringify(input.to),
-			JSON.stringify(input.cc),
-			JSON.stringify(input.bcc),
-			input.subject,
-			sanitizeEmail(input.html),
-			input.text,
-			input.replyToMessageId,
-			JSON.stringify(input.attachmentIds),
-			Date.now(),
-		];
-
-		if (input.version === 0) {
-			if (await findRecord(transactionDatabase, "SELECT id FROM drafts WHERE id=?", [input.id])) {
-				throw new AppError(
-					"CONFLICT",
-					"This draft was updated elsewhere. Reopen it before editing.",
-				);
-			}
-
-			await transactionDatabase.execute({
-				sql: "INSERT INTO drafts (to_json,cc_json,bcc_json,subject,html,text,reply_to_message_id,attachment_ids,updated_at,id,mailbox_id,author_id,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
-				args: values.concat(input.id, input.mailboxId, user!.id),
-			});
-		} else {
-			const result = await transactionDatabase.execute({
-				sql: "UPDATE drafts SET to_json=?,cc_json=?,bcc_json=?,subject=?,html=?,text=?,reply_to_message_id=?,attachment_ids=?,updated_at=?,version=version+1 WHERE id=? AND mailbox_id=? AND author_id=? AND version=?",
-				args: values.concat(input.id, input.mailboxId, user!.id, input.version),
-			});
-
-			if (!result.rowsAffected) {
-				throw new AppError(
-					"CONFLICT",
-					"This draft changed in another tab. Reopen it before editing.",
-				);
-			}
-		}
-	});
+	await runInTransaction(database, (transaction) => writeDraft(transaction, user!, input));
 	return getDraft(database, user, { id: input.id, mailboxId: input.mailboxId });
+}
+
+// Call inside a write transaction after authorizing the mailbox.
+export async function writeDraft(database: Executor, user: User, input: Params<"drafts.save">) {
+	await assertDraftEditable(database, input.id);
+
+	for (const blobId of input.attachmentIds) {
+		const blob = await findRecord(
+			database,
+			"SELECT id FROM blobs WHERE id=? AND mailbox_id=? AND owner_id=? AND draft_id=?",
+			[blobId, input.mailboxId, user.id, input.id],
+		);
+
+		if (!blob) {
+			throw new AppError("VALIDATION", "An attachment does not belong to this draft.");
+		}
+	}
+
+	const values = [
+		JSON.stringify(input.to),
+		JSON.stringify(input.cc),
+		JSON.stringify(input.bcc),
+		input.subject,
+		sanitizeEmail(input.html),
+		input.text,
+		input.replyToMessageId,
+		JSON.stringify(input.attachmentIds),
+		Date.now(),
+	];
+
+	if (input.version === 0) {
+		if (await findRecord(database, "SELECT id FROM drafts WHERE id=?", [input.id])) {
+			throw new AppError("CONFLICT", "This draft was updated elsewhere. Reopen it before editing.");
+		}
+
+		await database.execute({
+			sql: "INSERT INTO drafts (to_json,cc_json,bcc_json,subject,html,text,reply_to_message_id,attachment_ids,updated_at,id,mailbox_id,author_id,version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
+			args: values.concat(input.id, input.mailboxId, user.id),
+		});
+	} else {
+		const result = await database.execute({
+			sql: "UPDATE drafts SET to_json=?,cc_json=?,bcc_json=?,subject=?,html=?,text=?,reply_to_message_id=?,attachment_ids=?,updated_at=?,version=version+1 WHERE id=? AND mailbox_id=? AND author_id=? AND version=?",
+			args: values.concat(input.id, input.mailboxId, user.id, input.version),
+		});
+
+		if (!result.rowsAffected) {
+			throw new AppError(
+				"CONFLICT",
+				"This draft changed in another tab. Reopen it before editing.",
+			);
+		}
+	}
 }
 
 export async function discardDraft(

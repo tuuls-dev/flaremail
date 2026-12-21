@@ -4,6 +4,7 @@
 	import { authState } from "./state.svelte";
 	import { mutate, describeError } from "../../sdk/client";
 	import { navigate } from "../../app/router";
+	let { onsignedin }: { onsignedin?: () => Promise<void> } = $props();
 	let emailAddress = $state("");
 	let password = $state("");
 	let errorMessage = $state("");
@@ -16,7 +17,13 @@
 
 		try {
 			authState.session = await mutate("auth.login", { email: emailAddress, password });
-			await navigate("/");
+
+			if (authState.session.user.mustChangePassword) {
+				await navigate("/settings");
+				return;
+			}
+
+			await (onsignedin ? onsignedin() : navigate("/"));
 		} catch (error) {
 			errorMessage = describeError(error);
 		} finally {

@@ -9,6 +9,7 @@ import type { Sender } from "./platform/email/sender";
 import type { AppEnvironment, RequestContext } from "./transport/rpc/context";
 import { dispatchRpc } from "./transport/rpc/dispatch";
 import { logEvent } from "./platform/observability/log";
+import { getAgentOrigin } from "./transport/mcp/configuration";
 
 export function createApp(overrides: { database?: Database; sender?: Sender } = {}) {
 	const app = new Hono<{
@@ -28,6 +29,7 @@ export function createApp(overrides: { database?: Database; sender?: Sender } = 
 		const client = overrides.database ? null : connectDatabase(context.env);
 		const database = overrides.database ?? client!;
 		const secure = new URL(context.req.url).protocol === "https:";
+		const agentOrigin = getAgentOrigin(context.env);
 		const requestId = crypto.randomUUID();
 		const startedAt = Date.now();
 		context.header("X-Request-Id", requestId);
@@ -36,6 +38,7 @@ export function createApp(overrides: { database?: Database; sender?: Sender } = 
 			database,
 			sender: overrides.sender ?? createSender(context.env),
 			user: null,
+			agentEndpoint: agentOrigin ? `${agentOrigin}/mcp` : null,
 			sessionToken: getCookie(context, "flaremail_session"),
 			clientIp: context.req.header("CF-Connecting-IP") ?? "local",
 			setSessionToken(token) {

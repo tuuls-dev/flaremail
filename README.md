@@ -6,7 +6,7 @@ Flaremail is a self-hosted webmail application for personal and shared inboxes a
 
 One installation can serve several organizations and domains. People sign in with one identity; organization membership and explicit mailbox grants determine which inboxes they can read and send from.
 
-[Get started](#get-started) · [How it works](#how-it-works) · [Deploy](#deploy) · [Documentation](#documentation)
+[Get started](#get-started) · [How it works](#how-it-works) · [Connect agents](#connect-agents) · [Deploy](#deploy) · [Documentation](#documentation)
 
 ## What’s inside
 
@@ -104,6 +104,56 @@ Replace the address with your configured mailbox. You can now read, search, comp
 | `EMAIL`              | Main Worker’s `send_email` binding, already declared in its Wrangler configuration.                                   |
 
 Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development secrets in the root `.dev.vars` and supply production secrets through the deployment path you choose.
+
+## Connect agents
+
+Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can search and read mail without marking it as read, and save drafts that appear in Flaremail. This release does not expose a send tool. You can still send a saved draft yourself in webmail.
+
+### Ask your agent to connect
+
+In **Account settings → Agent connections**, click **Copy setup prompt** and paste it into the agent you want to connect. It includes your instance's MCP server URL. You can also copy the prompt below and replace the example URL.
+
+```text
+Help me connect Flaremail to this agent.
+
+MCP server URL: https://mail.example.com/mcp
+Transport: Streamable HTTP. Authentication: OAuth.
+
+Add this as a custom remote MCP server if you can. If I need to configure it myself, show me the steps for this client. If custom remote MCP with OAuth isn't supported, tell me what is missing.
+
+When Flaremail asks for consent, let me sign in and choose which inboxes and permissions to grant. Once connected, call listInboxes and report the available inboxes and permissions. Don't read any messages or create a draft during setup. This server doesn't offer an email send tool.
+```
+
+To change access later, use **Agent connections** to reduce permissions or revoke a connection. To add permissions, reconnect and approve the new access. Revocation blocks future calls but does not remove data the client already received.
+
+### Enable the MCP endpoint
+
+If the MCP server URL is missing, an instance operator needs to enable it. To get help from a coding agent with access to this repository, copy this prompt:
+
+```text
+Help me enable Flaremail's MCP endpoint on my Cloudflare deployment. Inspect the repository and identify the target Worker and public HTTPS origin. Use cf, if installed, for Cloudflare account and KV tasks; use the repository's existing Wrangler deployment workflow. Help me apply the database migrations, configure a dedicated OAUTH_KV binding and set MCP_ORIGIN to the public origin. Confirm the target environment before changing a deployment or database. After deployment, give me the MCP URL and verify that it advertises OAuth.
+```
+
+1. Run the database migrations for the deployment, including the agent connections migration.
+2. Create a [Workers KV namespace](https://developers.cloudflare.com/kv/get-started/) for OAuth state. Add its ID to the deployment's Wrangler config and set the exact public origin where users sign in:
+
+   ```jsonc
+   "kv_namespaces": [
+     { "binding": "OAUTH_KV", "id": "<your-kv-namespace-id>" }
+   ],
+   "vars": {
+     // Keep your deployment's other variables.
+     "MCP_ORIGIN": "https://mail.example.com"
+   }
+   ```
+
+   Use a separate namespace for development. The endpoint is disabled unless both settings are present. Remote clients need an HTTPS URL; loopback HTTP is supported for local testing.
+
+3. Deploy through the existing [deployment workflow](#deploy), then copy the setup prompt from **Account settings → Agent connections**.
+
+### Code Mode
+
+Use the same MCP URL and OAuth connection. A client that supports [using MCP tools in Code Mode](https://developers.cloudflare.com/agents/tools/codemode/mcp/) can compose the typed tools in its own runtime. For example, it can call `listInboxes`, `searchMail`, and `readThread` to prepare a digest. Clients without Code Mode can call the same tools directly. Flaremail does not run agent code or require a separate execution endpoint.
 
 ## Development
 

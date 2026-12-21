@@ -2,9 +2,10 @@ import Database from "libsql";
 import { applyMigrations as applyMigratromMigrations } from "migratrom";
 import { libsqlAdapter } from "migratrom/adapters/sqlite";
 import { baselineMigration, migrationDialect } from "../migrations/baseline";
+import { agentConnectionsMigration } from "../migrations/agent-connections";
 import { readScriptDatabaseConfiguration } from "./database";
 
-const migrations = [baselineMigration];
+const migrations = [baselineMigration, agentConnectionsMigration];
 
 export async function migrateDatabase({ url, authToken } = readScriptDatabaseConfiguration()) {
 	const databaseUrl = new URL(url);

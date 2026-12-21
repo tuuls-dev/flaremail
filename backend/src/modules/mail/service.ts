@@ -48,6 +48,68 @@ export async function readThread(
 	return Promise.all(result.rows.map((record) => mapMessageRecord(database, record)));
 }
 
+export interface ThreadTextPage {
+	mailboxId: string;
+	threadId: string;
+	offset: number;
+	messageId?: string;
+	textOffset: number;
+}
+
+export async function readThreadText(database: Database, user: User, input: ThreadTextPage) {
+	await requireMailbox(database, user, input.mailboxId);
+
+	if (input.textOffset && !input.messageId) {
+		throw new AppError("VALIDATION", "Select a message before reading more of its text.");
+	}
+
+	const pageSize = 8;
+	const textLimit = 4000;
+	const textStart = input.textOffset + 1;
+	const nextTextOffset = input.textOffset + textLimit;
+	const messageId = input.messageId ?? null;
+	const resultLimit = pageSize + 1;
+	const resultOffset = messageId ? 0 : input.offset;
+	const result = await database.execute({
+		sql: `SELECT id,substr(subject,1,998) AS subject,substr(sender,1,320) AS sender,
+		substr(reply_to,1,320) AS reply_to,received_at,direction,
+		substr(text,?,?) AS text,length(text)>? AS truncated
+		FROM messages WHERE mailbox_id=? AND thread_id=? AND (? IS NULL OR id=?)
+		ORDER BY received_at DESC,id DESC LIMIT ? OFFSET ?`,
+		args: [
+			textStart,
+			textLimit,
+			nextTextOffset,
+			input.mailboxId,
+			input.threadId,
+			messageId,
+			messageId,
+			resultLimit,
+			resultOffset,
+		],
+	});
+
+	if (!result.rows.length && (input.messageId || input.offset === 0)) {
+		throw new AppError("NOT_FOUND", "The requested thread or message was not found.");
+	}
+
+	const messages = result.rows.slice(0, pageSize).map((record) => ({
+		id: readStringField(record, "id"),
+		subject: readStringField(record, "subject"),
+		sender: readStringField(record, "sender"),
+		replyTo: readStringField(record, "reply_to"),
+		receivedAt: readNumberField(record, "received_at"),
+		direction: readStringField(record, "direction"),
+		text: readStringField(record, "text"),
+		nextTextOffset: record.truncated ? nextTextOffset : null,
+	}));
+	const nextOffset = input.offset + messages.length;
+	return {
+		messages,
+		nextOffset: result.rows.length > pageSize && nextOffset <= 100_000 ? nextOffset : null,
+	};
+}
+
 export async function countMailboxMessages(
 	database: Database,
 	user: User | null,

@@ -67,7 +67,10 @@ describe("development database reset", () => {
 				"SELECT id, parent_id FROM __migratron_history__ ORDER BY id",
 			);
 			const migrationHistory = migrations.rows.map(({ id, parent_id }) => ({ id, parent_id }));
-			expect(migrationHistory).toEqual([{ id: 1, parent_id: null }]);
+			expect(migrationHistory).toEqual([
+				{ id: 1, parent_id: null },
+				{ id: 2, parent_id: 1 },
+			]);
 			const foreignKeyViolations = await fixture.database.execute("PRAGMA foreign_key_check");
 			expect(foreignKeyViolations.rows).toHaveLength(0);
 			const setup = await fixture.invokeRpc(

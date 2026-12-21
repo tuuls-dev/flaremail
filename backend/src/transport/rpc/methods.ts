@@ -40,6 +40,11 @@ import {
 import { getDraft, listDrafts, saveDraft, discardDraft } from "../../modules/mail/index";
 import { beginUpload, uploadChunk, downloadChunk, copyAttachment } from "../../modules/mail/index";
 import { sendMail } from "../../modules/mail/index";
+import {
+	listAgentConnections,
+	reduceAgentGrant,
+	revokeAgentConnection,
+} from "../../modules/agents/index";
 
 function bindMethod<K extends MethodName>(
 	methodName: K,
@@ -88,6 +93,23 @@ const definitions = [
 		return { ok: true };
 	}),
 	bindMethod("workspace.list", (context) => listWorkspace(context.database, context.user)),
+	bindMethod("agents.list", async (context) => {
+		requireUser(context.user);
+		return {
+			endpoint: context.agentEndpoint,
+			connections: await listAgentConnections(context.database, context.user),
+		};
+	}),
+	bindMethod("agents.reduceGrant", async (context, params) => {
+		requireUser(context.user);
+		await reduceAgentGrant(context.database, context.user.id, params.connectionId, params.grant);
+		return { ok: true };
+	}),
+	bindMethod("agents.revoke", async (context, params) => {
+		requireUser(context.user);
+		await revokeAgentConnection(context.database, context.user.id, params.connectionId);
+		return { ok: true };
+	}),
 	bindMethod("organizations.create", (context, params) =>
 		createOrganization(context.database, context.user, params.name),
 	),

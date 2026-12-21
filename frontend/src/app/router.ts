@@ -8,6 +8,7 @@ export const {
 	"/": () => import("../features/workspace/Home.svelte"),
 	"/instance/setup": () => import("../features/auth/Setup.svelte"),
 	"/login": () => import("../features/auth/Login.svelte"),
+	"/connect-agent": () => import("../features/settings/ConnectAgent.svelte"),
 	"/settings": () => import("../features/settings/Settings.svelte"),
 	"/admin": () => import("../features/administration/Admin.svelte"),
 	"/admin/:orgId": () => import("../features/administration/Admin.svelte"),
@@ -25,7 +26,7 @@ export const {
 				throw await navigate("/instance/setup");
 			}
 
-			if (!authState.session && pathname !== "/login") {
+			if (!authState.session && pathname !== "/login" && pathname !== "/connect-agent") {
 				throw await navigate("/login");
 			}
 
