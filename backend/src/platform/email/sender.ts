@@ -18,7 +18,7 @@ export interface Sender {
 	send(message: OutgoingEmail): Promise<{ messageId: string }>;
 }
 
-export function createSender(environment: BackendEnv): Sender {
+export function createSender(environment: Cloudflare.Env): Sender {
 	if (environment.SEND_MODE === "simulate") {
 		return {
 			async send() {

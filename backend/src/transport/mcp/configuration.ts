@@ -1,6 +1,6 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
-export type AgentEnvironment = BackendEnv & {
+export type AgentEnvironment = Cloudflare.Env & {
 	MCP_ORIGIN?: string;
 	OAUTH_KV?: KVNamespace;
 	OAUTH_PROVIDER?: OAuthHelpers;

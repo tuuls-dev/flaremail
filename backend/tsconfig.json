@@ -2,13 +2,13 @@
 	"extends": "../tsconfig.base.json",
 	"compilerOptions": {
 		"lib": ["ES2023", "WebWorker"],
-		"types": ["bun", "./worker-configuration.d.ts"]
+		"types": ["bun"]
 	},
 	"include": [
 		"src/**/*.ts",
 		"contracts/src/**/*.ts",
 		"scripts/**/*.ts",
 		"tests/**/*.ts",
-		"worker-configuration.d.ts"
+		"../frontend/.cloudflare/types/index.d.ts"
 	]
 }
