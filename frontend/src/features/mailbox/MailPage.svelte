@@ -569,8 +569,11 @@
 			</section>
 		</div>
 	</main>
-	<button class="button primary mobile-compose" onclick={openCompose} disabled={!mailbox}
-		><Icon name="draft" size={17} />Compose</button
+	<button
+		class="button primary mobile-compose"
+		class:conversation-visible={Boolean(threadId)}
+		onclick={openCompose}
+		disabled={!mailbox}><Icon name="draft" size={17} />Compose</button
 	>
 </div>
 {#if composeDraft && composeMailbox}{#key composeDraft.id}<Composer
@@ -651,13 +654,17 @@
 		.mobile-compose {
 			display: flex;
 			position: fixed;
-			right: 20px;
-			bottom: 67px;
+			right: 16px;
+			/* Sit above the 47px list footer so Previous/Next stay tappable. */
+			bottom: calc(47px + 16px + env(safe-area-inset-bottom, 0px));
 			z-index: 10;
 			min-height: 46px;
 			padding: 12px 18px;
 			border-radius: 14px;
 			box-shadow: var(--shadow-popover);
+		}
+		.mobile-compose.conversation-visible {
+			display: none;
 		}
 	}
 	.mail-app {
@@ -992,8 +999,10 @@
 		display: none;
 	}
 	.mobile-sidebar {
-		height: 74dvh;
-		margin: -20px -12px;
+		max-height: min(74dvh, calc(100dvh - 120px));
+		margin: -12px -8px -8px;
+		overflow: auto;
+		-webkit-overflow-scrolling: touch;
 	}
 	.spinning :global(svg) {
 		animation: rotate 1s linear infinite;
@@ -1052,7 +1061,8 @@
 		}
 		.topbar {
 			height: 62px;
-			padding: 0 12px;
+			padding: 0 10px;
+			gap: 8px;
 		}
 		.mobile-menu {
 			display: flex;
@@ -1063,6 +1073,8 @@
 		.search-box {
 			width: auto;
 			flex: 1;
+			min-width: 0;
+			gap: 6px;
 		}
 		.search-box input {
 			font-size: 12px;
@@ -1077,14 +1089,57 @@
 			gap: 0;
 		}
 		.list-heading {
-			height: 80px;
-			padding: 18px 20px;
+			height: auto;
+			min-height: 72px;
+			padding: 16px 16px 12px;
 		}
 		.list-heading h1 {
-			font-size: 23px;
+			font-size: 22px;
 		}
 		.search-box kbd {
 			display: none;
+		}
+		.list-toolbar {
+			gap: 4px;
+			padding: 0 8px 0 4px;
+			flex-wrap: wrap;
+			min-height: 48px;
+		}
+		.list-toolbar .icon-button {
+			height: 40px;
+			width: 40px;
+		}
+		.draft-action {
+			padding-inline: 8px;
+		}
+		.list-scroll {
+			/* Clear the FAB stacked above the 47px footer (gap + button height). */
+			padding-bottom: 120px;
+		}
+		.list-footer {
+			padding: 0 12px;
+		}
+		.list-footer .icon-button {
+			width: 40px;
+			height: 40px;
+		}
+		.reader {
+			padding-bottom: 72px;
+		}
+	}
+	@media (max-width: 400px) {
+		.topbar {
+			padding: 0 8px;
+			gap: 6px;
+		}
+		.list-heading {
+			padding: 14px 12px 10px;
+		}
+		.list-heading h1 {
+			font-size: 20px;
+		}
+		.draft-action {
+			font-size: 11px;
 		}
 	}
 </style>

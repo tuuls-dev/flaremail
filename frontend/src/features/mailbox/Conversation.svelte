@@ -536,21 +536,56 @@
 	}
 	@media (max-width: 600px) {
 		.conversation-scroll {
-			padding: 24px 18px;
+			padding: 20px 16px 96px;
 		}
 		.plain-text,
 		.attachments,
 		.reply-actions {
 			padding-left: 0;
 		}
+		.message-header {
+			flex-wrap: wrap;
+			gap: 8px;
+		}
 		.message-header time {
-			font-size: 8px;
+			font-size: 9px;
+			order: 3;
+			width: 100%;
+			padding-left: 43px;
 		}
 		.subject-heading h1 {
-			font-size: 21px;
+			font-size: 20px;
+			overflow-wrap: anywhere;
 		}
 		.conversation-toolbar {
-			padding: 0 12px;
+			padding: 0 8px;
+			height: auto;
+			min-height: 52px;
+			gap: 4px;
+		}
+		.toolbar-group .icon-button {
+			width: 40px;
+			height: 40px;
+		}
+		.conversation-label {
+			display: none;
+		}
+		.reply-actions .button {
+			min-height: 40px;
+		}
+		.reply-actions kbd {
+			display: none;
+		}
+		.attachment-card b {
+			max-width: min(180px, 55vw);
+		}
+	}
+	@media (max-width: 400px) {
+		.conversation-scroll {
+			padding: 16px 12px 96px;
+		}
+		.message-header time {
+			padding-left: 0;
 		}
 	}
 </style>

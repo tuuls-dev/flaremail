@@ -350,8 +350,16 @@
 		.mailbox-row {
 			padding: 16px;
 		}
+		header {
+			flex-wrap: wrap;
+			align-items: flex-start;
+		}
 		.mailbox-icon {
 			display: none;
+		}
+		.mailbox-row {
+			flex-wrap: wrap;
+			gap: 8px;
 		}
 	}
 </style>

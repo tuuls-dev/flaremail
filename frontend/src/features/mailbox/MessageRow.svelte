@@ -272,10 +272,26 @@
 			padding-left: 4px;
 		}
 		.message-link {
-			padding-left: 10px;
+			padding: 14px 12px 14px 8px;
 		}
 		.sender-avatar {
 			display: none;
+		}
+		.message-content {
+			padding-right: 28px;
+		}
+		.row-actions {
+			right: 8px;
+			top: 42px;
+			gap: 4px;
+		}
+		.star-button {
+			width: 36px;
+			height: 36px;
+		}
+		.unread-dot {
+			width: 6px;
+			height: 6px;
 		}
 	}
 </style>

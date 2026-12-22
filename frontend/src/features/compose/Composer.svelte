@@ -279,6 +279,9 @@
 <style>
 	.composer {
 		margin-top: -8px;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
 	}
 	.from-row {
 		display: flex;
@@ -394,17 +397,69 @@
 		height: 24px;
 	}
 	@media (max-width: 600px) {
+		.from-row {
+			flex-wrap: wrap;
+			gap: 8px;
+			align-items: flex-start;
+		}
 		.save-status {
 			font-size: 9px;
+			margin-left: 0;
+			flex: 1 1 auto;
+			text-align: right;
+		}
+		.sender-chip {
+			max-width: min(100%, 220px);
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.recipient-row button {
+			min-height: 36px;
+			padding: 4px 2px;
+			flex-shrink: 0;
 		}
 		.send-button kbd {
 			display: none;
 		}
 		.compose-footer {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto auto auto;
 			gap: 6px;
+			align-items: center;
+			position: sticky;
+			bottom: 0;
+			background: var(--color-surface);
+			padding-top: 14px;
+			padding-bottom: 4px;
+			margin-top: 4px;
 		}
-		.from-row {
-			gap: 7px;
+		.send-button {
+			min-width: 0;
+			width: 100%;
+		}
+		.footer-space {
+			display: none;
+		}
+		.compose-footer > .button.subtle {
+			min-height: 40px;
+			padding-inline: 10px;
+			white-space: nowrap;
+		}
+		.compose-footer > .icon-button {
+			width: 40px;
+			height: 40px;
+		}
+	}
+	@media (max-width: 400px) {
+		.send-button {
+			font-size: 12px;
+			padding-inline: 10px;
+		}
+		.compose-footer > .button.subtle {
+			padding-inline: 8px;
+			font-size: 11px;
 		}
 	}
 </style>

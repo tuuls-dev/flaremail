@@ -384,4 +384,20 @@
 			padding-top: 16px;
 		}
 	}
+	@media (max-width: 700px), (any-pointer: coarse) {
+		.compose-button kbd,
+		.shortcut-button kbd {
+			display: none;
+		}
+		nav a {
+			min-height: 44px;
+		}
+		.label-heading .icon-button {
+			height: 36px;
+			width: 36px;
+		}
+		:global(.account-trigger) {
+			min-height: 44px;
+		}
+	}
 </style>

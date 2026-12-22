@@ -427,22 +427,53 @@
 		.page-heading {
 			align-items: flex-start;
 			flex-direction: column;
+			gap: 12px;
+		}
+		.page-heading .button {
+			width: 100%;
 		}
 		.summary {
-			gap: 8px;
+			grid-template-columns: 1fr;
+			gap: 10px;
 		}
 		.summary > div {
-			padding: 14px;
+			padding: 14px 16px;
+		}
+		.event {
+			flex-wrap: wrap;
+			gap: 10px;
 		}
 		.event time {
-			max-width: 80px;
+			max-width: none;
+			margin-left: auto;
 			text-align: right;
 		}
 		.org-bar > .badge {
 			display: none;
 		}
 		.tabs {
-			gap: 20px;
+			gap: 16px;
+			overflow-x: auto;
+			-webkit-overflow-scrolling: touch;
+			scrollbar-width: none;
+			margin-inline: -4px;
+			padding-inline: 4px;
+		}
+		.tabs::-webkit-scrollbar {
+			display: none;
+		}
+		.tabs button {
+			flex-shrink: 0;
+			min-height: 44px;
+			padding: 12px 4px;
+		}
+		.activity {
+			padding: 16px;
+		}
+	}
+	@media (max-width: 400px) {
+		.tabs {
+			gap: 12px;
 		}
 	}
 </style>

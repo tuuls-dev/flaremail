@@ -294,8 +294,16 @@
 		.member-row {
 			padding: 16px;
 		}
+		header {
+			flex-wrap: wrap;
+			align-items: flex-start;
+		}
 		.instance-label {
 			display: none;
+		}
+		.member-row {
+			flex-wrap: wrap;
+			gap: 10px;
 		}
 		.member-row .badge {
 			font-size: 9px;
