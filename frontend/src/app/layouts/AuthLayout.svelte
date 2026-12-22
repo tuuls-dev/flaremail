@@ -130,4 +130,12 @@
 			padding: 32px 24px;
 		}
 	}
+	@media (max-width: 400px) {
+		aside {
+			padding: 16px;
+		}
+		main {
+			padding: 24px 16px;
+		}
+	}
 </style>

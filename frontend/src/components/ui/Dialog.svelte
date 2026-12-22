@@ -132,6 +132,11 @@
 		}
 	}
 	@media (max-width: 600px) {
+		:global(.fm-dialog) {
+			width: min(480px, calc(100vw - 16px));
+			max-height: calc(100dvh - 24px);
+			padding: 20px 16px;
+		}
 		:global(.fm-dialog-wide) {
 			inset: 0;
 			transform: none;
@@ -139,7 +144,14 @@
 			max-height: 100dvh;
 			height: 100dvh;
 			border-radius: 0;
-			padding: 20px;
+			padding: 20px 16px;
+		}
+		.dialog-heading {
+			margin-bottom: 18px;
+			gap: 12px;
+		}
+		:global(.dialog-title) {
+			font-size: 18px;
 		}
 	}
 </style>

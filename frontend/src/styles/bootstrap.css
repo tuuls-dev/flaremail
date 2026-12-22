@@ -306,4 +306,15 @@ kbd {
 		width: 40px;
 		height: 40px;
 	}
+	.form-actions {
+		flex-wrap: wrap;
+	}
+	.form-actions .button {
+		flex: 1 1 auto;
+		min-height: 40px;
+	}
+	.button.small {
+		min-height: 36px;
+		padding: 6px 12px;
+	}
 }

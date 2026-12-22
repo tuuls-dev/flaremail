@@ -147,7 +147,7 @@
 			grid-template-columns: 1fr;
 		}
 		aside {
-			padding: 16px 20px;
+			padding: 14px 16px;
 			border-right: 0;
 			border-bottom: 1px solid var(--color-border);
 			display: block;
@@ -157,6 +157,7 @@
 		}
 		.back {
 			margin: 0 0 12px;
+			min-height: 40px;
 		}
 		aside > .eyebrow,
 		.bottom {
@@ -164,12 +165,33 @@
 		}
 		nav {
 			display: flex;
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+		nav a {
+			flex: 1 1 auto;
+			min-height: 44px;
+			justify-content: center;
+			padding: 10px 12px;
 		}
 		header {
 			display: none;
 		}
 		.content {
-			padding: 28px 20px;
+			padding: 24px 16px;
+		}
+	}
+	@media (max-width: 400px) {
+		aside {
+			padding: 12px;
+		}
+		.content {
+			padding: 20px 12px;
+		}
+		nav a {
+			font-size: 11px;
+			padding: 10px 8px;
+			gap: 8px;
 		}
 	}
 </style>

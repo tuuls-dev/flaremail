@@ -164,6 +164,7 @@
 	}
 	.themes {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 16px;
 	}
 	.theme-option {
@@ -173,6 +174,7 @@
 		border-radius: 12px;
 		overflow: hidden;
 		width: 160px;
+		max-width: 100%;
 		color: var(--color-text);
 	}
 	.theme-option > span:last-child {
@@ -207,5 +209,14 @@
 	}
 	.dark b {
 		background: #242938;
+	}
+	@media (max-width: 400px) {
+		.settings > h1 {
+			font-size: 24px;
+		}
+		.theme-option {
+			width: calc(50% - 8px);
+			min-width: 132px;
+		}
 	}
 </style>

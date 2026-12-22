@@ -30,4 +30,9 @@
 			width: 81px;
 		}
 	}
+	@media (max-width: 400px) {
+		.wordmark {
+			display: none;
+		}
+	}
 </style>

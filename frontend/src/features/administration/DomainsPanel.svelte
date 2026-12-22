@@ -261,6 +261,10 @@
 		.domain-row {
 			padding: 16px;
 		}
+		header {
+			flex-wrap: wrap;
+			align-items: flex-start;
+		}
 		.domain-detail small {
 			display: none;
 		}
@@ -269,6 +273,7 @@
 		}
 		.domain-row {
 			gap: 8px;
+			flex-wrap: wrap;
 		}
 	}
 </style>

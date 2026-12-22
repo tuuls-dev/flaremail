@@ -136,6 +136,7 @@
 		display: flex;
 		flex-direction: column;
 		min-height: 240px;
+		min-width: 0;
 	}
 	.formatting {
 		display: flex;
@@ -158,6 +159,38 @@
 		flex: 1;
 		max-height: 40dvh;
 		overflow: auto;
+	}
+	@media (max-width: 600px) {
+		.rich-editor {
+			min-height: 0;
+			flex: 1;
+		}
+		.formatting {
+			gap: 2px;
+			padding: 4px 0;
+			overflow-x: auto;
+			-webkit-overflow-scrolling: touch;
+			scrollbar-width: none;
+			flex-shrink: 0;
+		}
+		.formatting::-webkit-scrollbar {
+			display: none;
+		}
+		.formatting > span {
+			margin: 0 4px;
+		}
+		.formatting .icon-button {
+			height: 40px;
+			width: 40px;
+			flex-shrink: 0;
+		}
+		.editor-body {
+			max-height: min(32dvh, 220px);
+		}
+		.editor-body :global(.tiptap) {
+			min-height: 120px;
+			padding: 12px 0;
+		}
 	}
 	.editor-body :global(.tiptap) {
 		outline: none;
