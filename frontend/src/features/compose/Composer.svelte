@@ -8,17 +8,20 @@
 	import RichEditor from "./RichEditor.svelte";
 	import { ComposeModel } from "./model.svelte";
 	import { formatFileSize } from "../../sdk/attachments";
+	import AttachmentCard from "../attachments/AttachmentCard.svelte";
+	import AttachmentPreview from "../attachments/AttachmentPreview.svelte";
+	import type { PreviewSelection } from "../attachments/preview-format";
 	import { describeError } from "../../sdk/client";
 	import { formatShortcut, matchShortcut, hasOpenShortcutOverlay } from "../../keyboard/shortcuts";
 	let {
 		initialDraft,
 		mailbox,
-		forwardAttachments = [],
+		forwardAttachments,
 		sendStatus,
 		onclose,
 		onsent,
 	}: {
-		initialDraft: DraftInput;
+		initialDraft: DraftInput | Draft;
 		forwardAttachments?: Attachment[];
 		mailbox: Mailbox;
 		sendStatus?: Draft["sendStatus"];
@@ -30,30 +33,33 @@
 	let showCc = $state(false);
 	let discardOpen = $state(false);
 	let closeUnsavedOpen = $state(false);
+	let closeAttachmentsOpen = $state(false);
+	let closing = $state(false);
+	let preview = $state<PreviewSelection | null>(null);
+	let dragDepth = $state(0);
 	let fileInput: HTMLInputElement;
 	const initialHtml = untrack(() => initialDraft.html);
-	const busy = $derived.by(() => model.sending || model.uploading);
+	const busy = $derived.by(() => model.sending || closing);
+	const canAddFiles = $derived.by(() => !closing && model.canAddAttachments);
+	const cannotSend = $derived.by(() => closing || !model.canSend);
 	$effect(() => {
 		const signature = model.describeContent();
 		untrack(() => model.scheduleSave(signature));
 	});
 	onMount(() => {
 		showCc = initialDraft.cc.length > 0 || initialDraft.bcc.length > 0;
-		void (async () => {
-			await model.loadAttachmentDetails();
+		void model.loadAttachmentDetails();
 
-			if (forwardAttachments.length) {
-				await model.copyForwardedAttachments(forwardAttachments);
-			}
-		})().catch((error) => {
-			model.errorMessage = describeError(error);
-		});
+		if (forwardAttachments) {
+			model.addAttachments(forwardAttachments);
+		}
+
 		return blockNavigation({
 			beforeUnload() {
-				return model.locked || model.saveStatus === "saved";
+				return model.locked || (model.saveStatus === "saved" && !model.transfers.length);
 			},
 			async onNavigate() {
-				if (model.sending || model.uploading) {
+				if (busy || model.transfers.length) {
 					return false;
 				}
 
@@ -73,7 +79,47 @@
 
 	onDestroy(() => model.destroy());
 
-	async function closeComposer() {
+	function addLocalFiles(files: FileList) {
+		if (!canAddFiles || !files.length) {
+			return false;
+		}
+
+		model.addAttachments(Array.from(files));
+		return true;
+	}
+
+	function dragContainsFiles(event: DragEvent) {
+		return event.dataTransfer?.types.includes("Files") ?? false;
+	}
+
+	function enterComposer(event: DragEvent) {
+		if (dragContainsFiles(event) && canAddFiles) {
+			dragDepth++;
+		}
+	}
+
+	function allowDrop(event: DragEvent) {
+		if (dragContainsFiles(event) && event.dataTransfer) {
+			event.preventDefault();
+			event.dataTransfer.dropEffect = canAddFiles ? "copy" : "none";
+		}
+	}
+
+	function dropFiles(event: DragEvent) {
+		dragDepth = 0;
+		const files = event.dataTransfer?.files;
+
+		if (files?.length || dragContainsFiles(event)) {
+			event.preventDefault();
+			event.stopPropagation();
+
+			if (files?.length) {
+				addLocalFiles(files);
+			}
+		}
+	}
+
+	async function closeComposer(skipAttachmentWarning = false) {
 		if (busy) {
 			return;
 		}
@@ -83,16 +129,28 @@
 			return;
 		}
 
+		closing = true;
+		closeAttachmentsOpen = false;
+
 		try {
+			await model.waitForTransfers();
+
+			if (model.transfers.length && !skipAttachmentWarning) {
+				closeAttachmentsOpen = true;
+				return;
+			}
+
 			await model.save();
 			onclose();
 		} catch {
 			closeUnsavedOpen = true;
+		} finally {
+			closing = false;
 		}
 	}
 
 	async function sendMessage() {
-		if (await model.send()) {
+		if (!cannotSend && (await model.send())) {
 			toast.success("Message accepted for delivery");
 			onsent();
 			onclose();
@@ -111,9 +169,16 @@
 	}
 
 	function handleSendShortcut(event: KeyboardEvent) {
-		const cannotSend = [discardOpen, closeUnsavedOpen, busy, model.locked, !open].some(Boolean);
+		const blocked = [
+			cannotSend,
+			discardOpen,
+			closeUnsavedOpen,
+			closeAttachmentsOpen,
+			preview,
+			!open,
+		];
 
-		if (cannotSend || matchShortcut(event, "composer") !== "send") {
+		if (blocked.some(Boolean) || matchShortcut(event, "composer") !== "send") {
 			return;
 		}
 
@@ -136,13 +201,23 @@
 <svelte:window onkeydown={handleSendShortcut} />
 <Dialog
 	bind:open
-	title={model.replyToMessageId ? "Reply" : "New message"}
+	title={forwardAttachments ? "Forward message" : model.replyToMessageId ? "Reply" : "New message"}
 	wide
 	preventClose={busy}
 	onrequestclose={() => {
 		void closeComposer();
 	}}
-	><div class="composer">
+	><div
+		class="composer"
+		role="presentation"
+		ondragenter={enterComposer}
+		ondragleave={() => (dragDepth = Math.max(0, dragDepth - 1))}
+		ondragover={allowDrop}
+		ondropcapture={dropFiles}
+	>
+		{#if dragDepth && canAddFiles}<div class="drop-overlay" aria-hidden="true">
+				<Icon name="attachment" size={25} />Drop files to attach
+			</div>{/if}
 		<div class="from-row">
 			<span>From</span><span class="sender-chip"><Icon name="at" size={12} />{mailbox.address}</span
 			><span class="save-status" aria-live="polite"
@@ -191,62 +266,157 @@
 		</div>
 		<RichEditor
 			{initialHtml}
+			onpastefiles={addLocalFiles}
 			onchange={(html, text) => {
 				model.html = html;
 				model.text = text;
 			}}
 			disabled={model.locked || busy}
-		/>{#if model.attachments.length}<div class="compose-attachments">
-				{#each model.attachments as attachment (attachment.id)}<span class="attachment"
-						><Icon name="attachment" size={13} /><span
-							>{attachment.filename}<small>{formatFileSize(attachment.size)}</small></span
-						><button
-							class="icon-button"
-							aria-label={`Remove ${attachment.filename}`}
-							disabled={model.locked || busy}
-							onclick={() => model.removeAttachment(attachment.id)}
-							><Icon name="close" size={13} /></button
-						></span
-					>{/each}
-			</div>{/if}{#if model.uploading}<p class="caption" role="status">
-				Uploading {model.uploadProgress}
-			</p>{/if}{#if model.errorMessage}<div class="form-error" role="alert">
-				{model.errorMessage}
-			</div>{/if}
+		/>
+		<section class="compose-attachments" aria-label="Attachments">
+			<div class="compose-attachment-toolbar">
+				<button
+					type="button"
+					class="button small subtle"
+					disabled={!canAddFiles}
+					onclick={() => fileInput.click()}
+				>
+					<Icon name="attachment" size={17} />Attach files
+				</button>
+				<input
+					class="sr-only"
+					type="file"
+					multiple
+					tabindex="-1"
+					bind:this={fileInput}
+					disabled={!canAddFiles}
+					onchange={(event) => {
+						const input = event.currentTarget;
+
+						if (input.files) {
+							addLocalFiles(input.files);
+						}
+
+						input.value = "";
+					}}
+					aria-label="Choose attachments"
+				/>
+			</div>
+			{#if model.detailsStatus === "loading"}<p class="caption" role="status">
+					Loading attachments…
+				</p>{/if}
+			{#if model.detailsStatus === "error"}
+				<div class="form-error" role="alert">
+					<p>{model.detailsError}</p>
+					<button class="button small" onclick={() => model.loadAttachmentDetails()}
+						>Retry loading attachments</button
+					>
+				</div>
+			{/if}
+			{#if model.attachments.length || model.transfers.length || model.unavailableIds.length}
+				<div class="compose-file-list">
+					{#each model.attachments as attachment (attachment.id)}
+						<AttachmentCard
+							{attachment}
+							mailboxId={model.mailboxId}
+							onpreview={(selection) => (preview = selection)}
+						>
+							{#snippet actions()}
+								<button
+									type="button"
+									class="icon-button"
+									title="Remove attachment"
+									aria-label={"Remove " + attachment.filename}
+									disabled={model.locked || busy}
+									onclick={() => model.removeAttachment(attachment.id)}
+									><Icon name="close" size={16} /></button
+								>
+							{/snippet}
+						</AttachmentCard>
+					{/each}
+					{#each model.unavailableIds as id (id)}
+						<div class="transfer-row">
+							<span>Attachment unavailable</span>
+							<button
+								class="button small subtle"
+								disabled={model.locked || busy}
+								onclick={() => model.removeAttachment(id)}>Remove</button
+							>
+						</div>
+					{/each}
+					{#each model.transfers as transfer (transfer.id)}
+						<div class="transfer-row" class:failed={transfer.status === "failed"}>
+							<Icon name="attachment" size={17} />
+							<div class="transfer-details">
+								<b title={transfer.filename}>{transfer.filename}</b>
+								<small
+									>{formatFileSize(transfer.size)} ·
+									{transfer.status === "queued"
+										? "Queued"
+										: transfer.status === "saving"
+											? "Saving to draft…"
+											: transfer.status === "failed"
+												? "Not attached"
+												: transfer.source instanceof File
+													? "Uploading…"
+													: "Copying from message…"}</small
+								>
+								{#if transfer.status === "uploading" && transfer.source instanceof File}
+									<progress
+										value={transfer.progress}
+										max="100"
+										aria-label={"Uploading " + transfer.filename}
+									></progress>
+								{/if}
+								{#if transfer.error}<p class="transfer-error" role="alert">{transfer.error}</p>{/if}
+							</div>
+							{#if transfer.status === "failed"}
+								<button
+									class="button small subtle"
+									aria-label={"Retry " + transfer.filename}
+									disabled={busy}
+									onclick={() => model.retryTransfer(transfer)}>Retry</button
+								>
+							{/if}
+							<button
+								type="button"
+								class="icon-button"
+								title={transfer.status === "failed" ? "Remove attachment" : "Cancel attachment"}
+								aria-label={(transfer.status === "failed" ? "Remove " : "Cancel ") +
+									transfer.filename}
+								disabled={transfer.status === "saving"}
+								onclick={() => model.removeTransfer(transfer)}
+								><Icon name="close" size={16} /></button
+							>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</section>
+		{#if model.overSizeLimit}<p class="form-error" role="alert">
+				This message exceeds the 5 MiB sending limit. Shorten it or remove an attachment.
+			</p>{/if}
+		{#if model.errorMessage}<div class="form-error" role="alert">{model.errorMessage}</div>{/if}
 		<div class="compose-footer">
-			<button
-				class="button primary send-button"
-				onclick={sendMessage}
-				disabled={busy || model.locked}
+			<button class="button primary send-button" onclick={sendMessage} disabled={cannotSend}
 				><Icon name="send" size={15} />{model.sending ? "Sending…" : "Send message"}<kbd
 					>{formatShortcut("send")}</kbd
 				></button
-			><button
-				class="icon-button"
-				title="Attach files"
-				aria-label="Attach files"
-				disabled={busy || model.locked}
-				onclick={() => fileInput.click()}><Icon name="attachment" size={19} /></button
-			><input
-				class="sr-only"
-				type="file"
-				multiple
-				bind:this={fileInput}
-				onchange={(event) => {
-					if (event.currentTarget.files) {
-						void model.uploadFiles(Array.from(event.currentTarget.files));
-						event.currentTarget.value = "";
-					}
-				}}
-				aria-label="Choose attachments"
-			/><span class="footer-space"></span><button
+			><span class="footer-space"></span><button
 				class="button subtle small"
-				onclick={closeComposer}
-				disabled={busy}>{model.locked ? "Close" : "Save & close"}</button
+				onclick={() => closeComposer()}
+				disabled={busy}
+				>{closing
+					? model.uploading
+						? "Finishing files…"
+						: "Saving…"
+					: model.locked
+						? "Close"
+						: "Save & close"}</button
 			><button
 				class="icon-button discard-button"
 				aria-label="Discard draft"
-				disabled={busy || model.locked}
+				disabled={busy || model.locked || model.uploading}
 				onclick={() => (discardOpen = true)}><Icon name="trash" size={17} /></button
 			>
 		</div>
@@ -260,6 +430,20 @@
 		<button class="button" onclick={() => (discardOpen = false)}>Keep writing</button><button
 			class="button danger"
 			onclick={discardMessage}>Discard draft</button
+		>
+	</div></Dialog
+>
+
+<AttachmentPreview mailboxId={model.mailboxId} bind:selection={preview} />
+
+<Dialog
+	bind:open={closeAttachmentsOpen}
+	title="Close without these files?"
+	description="Files marked Not attached won’t be in the saved draft. Keep editing to retry, or close and keep the files that are already attached."
+	><div class="form-actions">
+		<button class="button" onclick={() => (closeAttachmentsOpen = false)}>Keep editing</button>
+		<button class="button primary" onclick={() => closeComposer(true)}
+			>Close without these files</button
 		>
 	</div></Dialog
 >
@@ -372,29 +556,68 @@
 	.discard-button:hover {
 		color: var(--color-danger);
 	}
-	.compose-attachments {
+	.drop-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
 		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		padding: 12px 0;
-	}
-	.attachment {
-		display: flex;
-		gap: 7px;
 		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		border: 2px dashed var(--color-primary);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+		color: var(--color-primary);
+		font-weight: 650;
+		pointer-events: none;
+	}
+	.compose-attachments {
+		margin: 8px 0;
+	}
+	.compose-file-list {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+		gap: 8px;
+		margin-top: 8px;
+	}
+	.transfer-row {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		gap: 6px;
+		padding: 6px 8px;
 		border: 1px solid var(--color-border);
-		border-radius: 7px;
-		padding: 5px 6px 5px 10px;
+		border-radius: var(--radius-md);
+		font-size: 12px;
+	}
+	.transfer-details {
+		flex: 1;
+		min-width: 0;
+	}
+	.transfer-details b {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.transfer-details small {
 		color: var(--color-muted);
-		font-size: 10px;
 	}
-	.attachment small {
-		margin-left: 6px;
-		color: var(--color-faint);
+	.transfer-details progress {
+		display: block;
+		width: 100%;
+		height: 5px;
+		margin-top: 4px;
+		accent-color: var(--color-primary);
 	}
-	.attachment .icon-button {
-		width: 24px;
-		height: 24px;
+	.transfer-error {
+		margin: 2px 0 0;
+		color: var(--color-danger);
+		overflow-wrap: anywhere;
+		font-size: 11px;
+	}
+	.transfer-row.failed {
+		border-color: var(--color-danger);
 	}
 	@media (max-width: 600px) {
 		.from-row {
@@ -425,7 +648,7 @@
 		}
 		.compose-footer {
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) auto auto auto;
+			grid-template-columns: minmax(0, 1fr) auto auto;
 			gap: 6px;
 			align-items: center;
 			position: sticky;

@@ -18,6 +18,7 @@
 		type DraftBatch,
 	} from "./draft-actions";
 	import Composer from "../compose/Composer.svelte";
+	import AttachmentCount from "../attachments/AttachmentCount.svelte";
 	import { createEmptyDraft, createReplyDraft } from "../compose/create-draft";
 	import { MailboxModel } from "./model.svelte";
 	import { route, navigate, buildMailboxPath } from "../../app/router";
@@ -37,7 +38,7 @@
 	let searchText = $state("");
 	let searchTimer: ReturnType<typeof setTimeout>;
 	let composeDraft = $state<DraftInput | null>(null);
-	let forwardAttachments = $state<Attachment[]>([]);
+	let forwardAttachments = $state<Attachment[] | undefined>(undefined);
 	let composeStatus = $state<Draft["sendStatus"]>(null);
 	let helpOpen = $state(false);
 	let labelOpen = $state(false);
@@ -139,7 +140,7 @@
 			return;
 		}
 
-		forwardAttachments = [];
+		forwardAttachments = undefined;
 		composeDraft = createEmptyDraft(mailbox.id);
 		composeStatus = null;
 		mobileNavOpen = false;
@@ -150,7 +151,7 @@
 			return;
 		}
 
-		forwardAttachments = [];
+		forwardAttachments = undefined;
 		composeDraft = draft;
 		composeStatus = draft.sendStatus;
 	}
@@ -160,7 +161,7 @@
 			return;
 		}
 
-		forwardAttachments = mode === "forward" ? message.attachments : [];
+		forwardAttachments = mode === "forward" ? message.attachments : undefined;
 		composeDraft = createReplyDraft(mailbox.id, mailbox.address, message, mode);
 		composeStatus = null;
 	}
@@ -491,6 +492,7 @@
 										>
 										<em>{draft.text}</em>
 									</span>
+									<AttachmentCount count={draft.attachmentIds.length} />
 									{#if canSelectDraft(draft)}
 										<time
 											>{new Date(draft.updatedAt).toLocaleDateString([], {
@@ -552,7 +554,7 @@
 				</div>
 			</section>
 			<section class="reader" aria-label="Message reader">
-				{#key threadId}<Conversation
+				{#key mailboxId + "/" + threadId}<Conversation
 						messages={model.messages}
 						{mailboxId}
 						loading={model.threadLoading}

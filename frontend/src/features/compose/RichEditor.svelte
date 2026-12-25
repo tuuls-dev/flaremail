@@ -8,10 +8,12 @@
 	let {
 		initialHtml,
 		onchange,
+		onpastefiles,
 		disabled = false,
 	}: {
 		initialHtml: string;
 		onchange: (html: string, text: string) => void;
+		onpastefiles: (files: FileList) => boolean;
 		disabled?: boolean;
 	} = $props();
 	let editorElement: HTMLDivElement;
@@ -34,6 +36,10 @@
 			],
 			content: initialHtml,
 			editorProps: {
+				handlePaste(_view, event) {
+					const files = event.clipboardData?.files;
+					return files?.length ? onpastefiles(files) : false;
+				},
 				attributes: {
 					role: "textbox",
 					"aria-label": "Message body",

@@ -3,6 +3,17 @@ import { id } from "./identity.ts";
 export const CHUNK_SIZE = 256 * 1024;
 export const MAX_MESSAGE_SIZE = 5 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 32;
+
+export function estimateEncodedBodySize(subject: string, html: string, text: string) {
+	const content = html + text + subject;
+	return new TextEncoder().encode(content).length + 4096;
+}
+
+export function estimateEncodedAttachmentSize(size: number) {
+	const base64Groups = size / 3;
+	return Math.ceil(base64Groups) * 4 + 512;
+}
+
 export const attachmentSchema = z.object({
 	id,
 	filename: z.string(),

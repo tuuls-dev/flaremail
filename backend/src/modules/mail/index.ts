@@ -14,6 +14,7 @@ export {
 export {
 	getDraft,
 	listDrafts,
+	listDraftAttachments,
 	saveDraft,
 	writeDraft,
 	discardDraft,

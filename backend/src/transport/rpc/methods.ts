@@ -37,7 +37,13 @@ import {
 	createLabel,
 	removeLabel,
 } from "../../modules/mail/index";
-import { getDraft, listDrafts, saveDraft, discardDraft } from "../../modules/mail/index";
+import {
+	getDraft,
+	listDrafts,
+	listDraftAttachments,
+	saveDraft,
+	discardDraft,
+} from "../../modules/mail/index";
 import { beginUpload, uploadChunk, downloadChunk, copyAttachment } from "../../modules/mail/index";
 import { sendMail } from "../../modules/mail/index";
 import {
@@ -186,6 +192,9 @@ const definitions = [
 		listDrafts(context.database, context.user, params.mailboxId),
 	),
 	bindMethod("drafts.get", (context, params) => getDraft(context.database, context.user, params)),
+	bindMethod("drafts.attachments", (context, params) =>
+		listDraftAttachments(context.database, context.user, params),
+	),
 	bindMethod("drafts.save", (context, params) => saveDraft(context.database, context.user, params)),
 	bindMethod("drafts.discard", (context, params) =>
 		discardDraft(context.database, context.user, params),

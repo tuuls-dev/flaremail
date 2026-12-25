@@ -1,5 +1,11 @@
 /* eslint-disable no-await-in-loop -- Sequential transaction operations and bounded binary transfers must not execute concurrently. */
-import { AppError, MAX_MESSAGE_SIZE, email } from "@flaremail/contracts";
+import {
+	AppError,
+	MAX_MESSAGE_SIZE,
+	email,
+	estimateEncodedBodySize,
+	estimateEncodedAttachmentSize,
+} from "@flaremail/contracts";
 import type { User, Params, Result, Draft } from "@flaremail/contracts";
 import type { Row } from "@libsql/client";
 import {
@@ -40,8 +46,7 @@ async function loadOutgoing(
 
 	validateRecipients(draft);
 
-	const content = draft.html + draft.text + draft.subject;
-	let size = new TextEncoder().encode(content).length + 4096;
+	let size = estimateEncodedBodySize(draft.subject, draft.html, draft.text);
 	const attachments: OutgoingEmail["attachments"] = [];
 
 	for (const id of draft.attachmentIds) {
@@ -54,8 +59,7 @@ async function loadOutgoing(
 			throw new AppError("VALIDATION", "Attachment is unavailable.");
 		}
 
-		const base64Groups = readNumberField(blob, "size") / 3;
-		size += Math.ceil(base64Groups) * 4 + 512;
+		size += estimateEncodedAttachmentSize(readNumberField(blob, "size"));
 
 		if (size > MAX_MESSAGE_SIZE) {
 			throw new AppError("VALIDATION", "Encoded message exceeds the 5 MiB sending limit.");

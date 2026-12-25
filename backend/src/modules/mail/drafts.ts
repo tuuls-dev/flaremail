@@ -12,6 +12,7 @@ import {
 import type { Database, Executor } from "../../platform/database/client";
 import { requireMailbox } from "../mailboxes/index";
 import { sanitizeEmail } from "../../platform/email/sanitize";
+import { mapAttachmentRecord } from "./blobs";
 
 export function mapDraftRecord(record: Row): Draft {
 	const status = readStringField(record, "send_status");
@@ -64,6 +65,27 @@ export async function listDrafts(database: Database, user: User | null, mailboxI
 		args: [mailboxId, user!.id],
 	});
 	return result.rows.map(mapDraftRecord);
+}
+
+export async function listDraftAttachments(
+	database: Executor,
+	user: User | null,
+	input: Params<"drafts.attachments">,
+) {
+	await requireMailbox(database, user, input.mailboxId);
+	const result = await database.execute({
+		sql: `SELECT b.* FROM drafts d
+			LEFT JOIN json_each(d.attachment_ids) j
+			LEFT JOIN blobs b ON b.id=j.value AND b.draft_id=d.id AND b.mailbox_id=d.mailbox_id AND b.owner_id=d.author_id
+			WHERE d.id=? AND d.mailbox_id=? AND d.author_id=? ORDER BY j.key`,
+		args: [input.id, input.mailboxId, user!.id],
+	});
+
+	if (!result.rows.length) {
+		throw new AppError("NOT_FOUND", "Draft not found.");
+	}
+
+	return result.rows.filter((record) => record.id !== null).map(mapAttachmentRecord);
 }
 
 export async function assertDraftEditable(database: Executor, id: string) {

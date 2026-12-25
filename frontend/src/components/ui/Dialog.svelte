@@ -11,6 +11,7 @@
 		onclose,
 		preventClose = false,
 		onrequestclose,
+		returnFocusTo,
 	}: {
 		open?: boolean;
 		title: string;
@@ -20,6 +21,7 @@
 		onclose?: () => void;
 		preventClose?: boolean;
 		onrequestclose?: () => void;
+		returnFocusTo?: () => HTMLElement | null;
 	} = $props();
 
 	function handleOpenChange(nextOpen: boolean) {
@@ -36,6 +38,13 @@
 			class={wide ? "fm-dialog fm-dialog-wide" : "fm-dialog"}
 			escapeKeydownBehavior={preventClose ? "ignore" : "close"}
 			interactOutsideBehavior={preventClose ? "ignore" : "close"}
+			onCloseAutoFocus={(event) => {
+				const target = returnFocusTo?.();
+				if (target?.isConnected) {
+					event.preventDefault();
+					target.focus();
+				}
+			}}
 			onEscapeKeydown={(event) => {
 				if (onrequestclose) {
 					event.preventDefault();
@@ -110,6 +119,10 @@
 		justify-content: space-between;
 		gap: 16px;
 		margin-bottom: 24px;
+	}
+	.dialog-heading > div {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	:global(.dialog-title) {
 		font-size: 20px;

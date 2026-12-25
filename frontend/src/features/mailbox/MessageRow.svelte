@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { MessageSummary } from "@flaremail/contracts";
 	import Checkbox from "../../components/ui/Checkbox.svelte";
+	import AttachmentCount from "../attachments/AttachmentCount.svelte";
 	import Icon from "../../components/ui/Icon.svelte";
 	let {
 		message,
@@ -93,9 +94,10 @@
 			aria-label={message.starred ? "Unstar conversation" : "Star conversation"}
 			aria-pressed={message.starred}
 			onclick={onstar}><Icon name="star" size={15} /></button
-		>{#if message.attachmentCount}<span class="attachment-indicator" aria-label="Has attachments"
-				><Icon name="attachment" size={13} /></span
-			>{/if}{#if message.unread}<span class="unread-dot" aria-label="Unread"></span>{/if}
+		><AttachmentCount count={message.attachmentCount} />{#if message.unread}<span
+				class="unread-dot"
+				aria-label="Unread"
+			></span>{/if}
 	</div>
 </div>
 
@@ -244,10 +246,6 @@
 	}
 	.starred :global(svg) {
 		fill: color-mix(in srgb, #d8a84f 15%, transparent);
-	}
-	.attachment-indicator {
-		color: var(--color-faint);
-		display: flex;
 	}
 	.unread-dot {
 		width: 5px;

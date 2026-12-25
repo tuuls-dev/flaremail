@@ -1,4 +1,9 @@
-import { saveDraft, getDraft, listDrafts } from "../../src/modules/mail/drafts";
+import {
+	saveDraft,
+	getDraft,
+	listDrafts,
+	listDraftAttachments,
+} from "../../src/modules/mail/drafts";
 import { beginUpload, downloadChunk } from "../../src/modules/mail/blobs";
 import { createEmptyDraft } from "../../../frontend/src/features/compose/create-draft";
 import { describe, it, expect } from "bun:test";
@@ -171,6 +176,26 @@ describe("identity and organization isolation", () => {
 				contentType: "text/plain",
 				size: 0,
 			});
+			const secondAttachment = await beginUpload(fixture.database, fixture.admin, {
+				mailboxId: mailbox.id,
+				draftId: draft.id,
+				filename: "second.txt",
+				contentType: "text/plain",
+				size: 0,
+			});
+			const draftRef = { mailboxId: mailbox.id, id: draft.id };
+			expect(await listDraftAttachments(fixture.database, fixture.admin, draftRef)).toEqual([]);
+			const updatedDraft = Object.assign({}, draft, {
+				attachmentIds: [secondAttachment.id, attachment.id],
+			});
+			await saveDraft(fixture.database, fixture.admin, updatedDraft);
+			const metadata = await fixture.invokeRpc("drafts.attachments", draftRef, {
+				endpoint: "queries",
+			});
+			expect(metadata.body.result).toEqual([secondAttachment, attachment]);
+			await expect(listDraftAttachments(fixture.database, otherMember, draftRef)).rejects.toThrow(
+				"Draft not found",
+			);
 			expect(await listDrafts(fixture.database, otherMember, mailbox.id)).toHaveLength(0);
 			await expect(
 				getDraft(fixture.database, otherMember, { mailboxId: mailbox.id, id: draft.id }),

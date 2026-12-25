@@ -73,6 +73,7 @@ export const queries = {
 	"labels.list": defineMethod(mailbox, z.array(labelSchema)),
 	"drafts.list": defineMethod(mailbox, z.array(draftSchema)),
 	"drafts.get": defineMethod(z.object({ mailboxId: id, id }), draftSchema),
+	"drafts.attachments": defineMethod(z.object({ mailboxId: id, id }), z.array(attachmentSchema)),
 	"attachments.chunk": defineMethod(
 		z.object({ mailboxId: id, blobId: id, index: z.number().int().min(0) }),
 		z.object({

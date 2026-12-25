@@ -1,7 +1,24 @@
 /* eslint-disable no-await-in-loop -- Upload attachment chunks sequentially and stop immediately on failure. */
-import { CHUNK_SIZE, MAX_DRAFT_ATTACHMENTS, MAX_MESSAGE_SIZE } from "@flaremail/contracts";
+import {
+	CHUNK_SIZE,
+	MAX_DRAFT_ATTACHMENTS,
+	MAX_MESSAGE_SIZE,
+	estimateEncodedAttachmentSize,
+	estimateEncodedBodySize,
+} from "@flaremail/contracts";
 import type { DraftInput, Draft, Attachment } from "@flaremail/contracts";
 import { mutate, query, describeError } from "../../sdk/client";
+type AttachmentTransfer = {
+	id: string;
+	source: File | Attachment;
+	filename: string;
+	size: number;
+	status: "queued" | "uploading" | "saving" | "failed";
+	progress: number;
+	error: string;
+	uploaded: Attachment | null;
+};
+
 export class ComposeModel {
 	readonly id: string;
 	readonly mailboxId: string;
@@ -18,14 +35,28 @@ export class ComposeModel {
 	saveStatus = $state<"unsaved" | "saving" | "saved" | "error">("unsaved");
 	errorMessage = $state("");
 	sending = $state(false);
-	uploading = $state(false);
-	uploadProgress = $state("");
+	transfers = $state<AttachmentTransfer[]>([]);
+	detailsStatus = $state<"loading" | "ready" | "error">("ready");
+	detailsError = $state("");
+	uploading = $derived(this.transfers.some((transfer) => transfer.status !== "failed"));
+	unavailableIds = $derived.by(() =>
+		this.detailsStatus === "ready"
+			? this.attachmentIds.filter(
+					(id) => !this.attachments.some((attachment) => attachment.id === id),
+				)
+			: [],
+	);
+	overSizeLimit = $derived.by(() => this.estimateMessageSize() > MAX_MESSAGE_SIZE);
 	locked = $state(false);
 	private savedSignature = "";
 	private saveTimer: ReturnType<typeof setTimeout> | null = null;
 	private savePromise: Promise<Draft> | null = null;
 	private lastSavedDraft: Draft | null = null;
-	constructor(initialDraft: DraftInput, sendStatus?: Draft["sendStatus"]) {
+	private transferPromise: Promise<void> | null = null;
+	private activeTransfer?: AbortController;
+	private detailsRequest?: AbortController;
+	private destroyed = false;
+	constructor(initialDraft: DraftInput | Draft, sendStatus?: Draft["sendStatus"]) {
 		this.id = initialDraft.id;
 		this.mailboxId = initialDraft.mailboxId;
 		this.replyToMessageId = initialDraft.replyToMessageId;
@@ -37,6 +68,14 @@ export class ComposeModel {
 		this.html = initialDraft.html;
 		this.text = initialDraft.text;
 		this.attachmentIds = initialDraft.attachmentIds;
+		this.detailsStatus = this.attachmentIds.length ? "loading" : "ready";
+
+		if ("updatedAt" in initialDraft) {
+			this.lastSavedDraft = initialDraft;
+			this.savedSignature = this.describeContent();
+			this.saveStatus = "saved";
+		}
+
 		this.locked = sendStatus === "pending" || sendStatus === "unknown";
 
 		if (this.locked) {
@@ -44,7 +83,19 @@ export class ComposeModel {
 				"This draft has an unresolved send attempt. Check provider delivery logs before sending a new message.";
 		}
 	}
-	describeContent() {
+	get canAddAttachments() {
+		return !this.locked && !this.sending && this.detailsStatus === "ready";
+	}
+	get canSend() {
+		const blocked = [
+			!this.canAddAttachments,
+			this.transfers.length,
+			this.unavailableIds.length,
+			this.overSizeLimit,
+		];
+		return !blocked.some(Boolean);
+	}
+	describeContent(attachmentIds = this.attachmentIds) {
 		return JSON.stringify([
 			this.toText,
 			this.ccText,
@@ -52,7 +103,7 @@ export class ComposeModel {
 			this.subject,
 			this.html,
 			this.text,
-			this.attachmentIds,
+			attachmentIds,
 		]);
 	}
 	buildDraft(): DraftInput {
@@ -86,45 +137,62 @@ export class ComposeModel {
 		}, 900);
 	}
 	async loadAttachmentDetails() {
-		const attachmentDetails = await Promise.all(
-			this.attachmentIds.map(async (blobId) => {
-				const metadata = await query("attachments.chunk", {
-					mailboxId: this.mailboxId,
-					blobId,
-					index: 0,
-				});
-				return {
-					id: blobId,
-					filename: metadata.filename,
-					contentType: metadata.contentType,
-					size: metadata.size,
-					contentId: null,
-				};
-			}),
-		);
-		this.attachments = attachmentDetails;
+		if (!this.attachmentIds.length || this.destroyed) {
+			return;
+		}
+
+		this.detailsRequest?.abort();
+		const request = new AbortController();
+		this.detailsRequest = request;
+		this.detailsStatus = "loading";
+		this.detailsError = "";
+
+		try {
+			const attachments = await query(
+				"drafts.attachments",
+				{ mailboxId: this.mailboxId, id: this.id },
+				request.signal,
+			);
+
+			if (!request.signal.aborted) {
+				this.attachments = attachments;
+				this.detailsStatus = "ready";
+			}
+		} catch (error) {
+			if (!request.signal.aborted) {
+				this.detailsError = describeError(error);
+				this.detailsStatus = "error";
+			}
+		}
 	}
-	async save(): Promise<Draft> {
+	async save(attachment?: Attachment): Promise<Draft> {
 		if (this.saveTimer) {
 			clearTimeout(this.saveTimer);
 		}
 
-		if (this.locked) {
-			throw new Error(this.errorMessage);
-		}
-
-		if (this.savePromise) {
+		while (this.savePromise) {
 			await this.savePromise;
 		}
 
-		const signature = this.describeContent();
+		if (this.locked || this.destroyed) {
+			const message = this.errorMessage || "The draft is no longer editable.";
+			throw new Error(message);
+		}
+
+		const draftInput = this.buildDraft();
+
+		if (attachment) {
+			draftInput.attachmentIds = draftInput.attachmentIds.concat(attachment.id);
+		}
+
+		const signature = this.describeContent(draftInput.attachmentIds);
 
 		if (signature === this.savedSignature && this.lastSavedDraft) {
 			return this.lastSavedDraft;
 		}
 
 		this.saveStatus = "saving";
-		this.savePromise = this.persistDraft(signature);
+		this.savePromise = this.persistDraft(draftInput, signature, attachment);
 
 		try {
 			return await this.savePromise;
@@ -132,10 +200,16 @@ export class ComposeModel {
 			this.savePromise = null;
 		}
 	}
-	private async persistDraft(signature: string) {
+	private async persistDraft(draftInput: DraftInput, signature: string, attachment?: Attachment) {
 		try {
-			const draft = await mutate("drafts.save", this.buildDraft());
+			const draft = await mutate("drafts.save", draftInput);
 			this.version = draft.version;
+
+			if (attachment) {
+				this.attachmentIds = this.attachmentIds.concat(attachment.id);
+				this.attachments = this.attachments.concat(attachment);
+			}
+
 			this.lastSavedDraft = draft;
 			this.savedSignature = signature;
 			this.saveStatus = this.describeContent() === signature ? "saved" : "unsaved";
@@ -147,60 +221,132 @@ export class ComposeModel {
 			throw error;
 		}
 	}
-	async copyForwardedAttachments(attachments: Attachment[]) {
-		this.uploading = true;
+	addAttachments(sources: (File | Attachment)[]) {
+		if (!this.canAddAttachments || !sources.length) {
+			return;
+		}
 
-		try {
-			await this.save();
+		for (const source of sources) {
+			this.transfers.push({
+				id: crypto.randomUUID(),
+				source,
+				filename: source instanceof File ? source.name : source.filename,
+				size: source.size,
+				status: "queued",
+				progress: 0,
+				error: "",
+				uploaded: null,
+			});
+		}
 
-			for (const attachment of attachments) {
-				const copied = await mutate("attachments.copy", {
-					mailboxId: this.mailboxId,
-					draftId: this.id,
-					attachmentId: attachment.id,
-				});
-				this.attachmentIds = this.attachmentIds.concat(copied.id);
-				this.attachments = this.attachments.concat(copied);
-			}
+		this.startTransfers();
+	}
+	retryTransfer(transfer: AttachmentTransfer) {
+		if (transfer.status !== "failed" || this.locked || this.sending) {
+			return;
+		}
 
-			await this.save();
-		} catch (error) {
-			this.errorMessage = describeError(error);
-		} finally {
-			this.uploading = false;
+		transfer.status = "queued";
+		transfer.error = "";
+		transfer.progress = 0;
+		this.startTransfers();
+	}
+	removeTransfer(transfer: AttachmentTransfer) {
+		if (transfer.status === "saving") {
+			return;
+		}
+
+		if (transfer.status === "uploading") {
+			this.activeTransfer?.abort();
+		}
+
+		this.transfers = this.transfers.filter((entry) => entry.id !== transfer.id);
+	}
+	async waitForTransfers() {
+		while (this.transferPromise) {
+			await this.transferPromise;
 		}
 	}
-	async uploadFiles(files: FileList | File[]) {
-		const selectedFiles = Array.from(files);
-		this.uploading = true;
+	private startTransfers() {
+		if (!this.transferPromise && !this.destroyed) {
+			this.transferPromise = this.processTransfers().finally(() => {
+				this.transferPromise = null;
 
-		try {
-			await this.save();
-
-			for (const file of selectedFiles) {
-				await this.uploadFile(file);
-			}
-
-			await this.save();
-		} catch (error) {
-			this.errorMessage = describeError(error);
-		} finally {
-			this.uploading = false;
-			this.uploadProgress = "";
+				if (this.transfers.some((transfer) => transfer.status === "queued")) {
+					this.startTransfers();
+				}
+			});
 		}
 	}
-	private async uploadFile(file: File) {
+	private async processTransfers() {
+		while (!this.destroyed) {
+			const transfer = this.transfers.find((entry) => entry.status === "queued");
+
+			if (!transfer) {
+				return;
+			}
+
+			const controller = new AbortController();
+			this.activeTransfer = controller;
+			transfer.status = "uploading";
+
+			try {
+				await this.completeTransfer(transfer, controller.signal);
+				this.transfers = this.transfers.filter((entry) => entry.id !== transfer.id);
+			} catch (error) {
+				if (!controller.signal.aborted) {
+					transfer.status = "failed";
+					transfer.error = describeError(error);
+				}
+			} finally {
+				this.activeTransfer = undefined;
+			}
+		}
+	}
+	private async completeTransfer(transfer: AttachmentTransfer, signal: AbortSignal) {
+		this.validateAttachment(transfer.size);
+		await this.save();
+		signal.throwIfAborted();
+
+		if (!transfer.uploaded) {
+			const source = transfer.source;
+			transfer.uploaded =
+				source instanceof File
+					? await this.uploadFile(source, transfer, signal)
+					: await mutate("attachments.copy", {
+							mailboxId: this.mailboxId,
+							draftId: this.id,
+							attachmentId: source.id,
+						});
+		}
+
+		signal.throwIfAborted();
+		transfer.status = "saving";
+		await this.save(transfer.uploaded);
+	}
+	private estimateMessageSize() {
+		const bodySize = estimateEncodedBodySize(this.subject, this.html, this.text);
+		return this.attachments.reduce(
+			(size, attachment) => size + estimateEncodedAttachmentSize(attachment.size),
+			bodySize,
+		);
+	}
+	private validateAttachment(size: number) {
 		if (this.attachmentIds.length >= MAX_DRAFT_ATTACHMENTS) {
-			throw new Error(`A message may have at most ${MAX_DRAFT_ATTACHMENTS} attachments.`);
+			const message =
+				"A message can have up to " + MAX_DRAFT_ATTACHMENTS + " attachments. Remove one and retry.";
+			throw new Error(message);
 		}
 
-		const totalSize =
-			this.attachments.reduce((size, attachment) => size + attachment.size, 0) + file.size;
+		const estimatedSize = this.estimateMessageSize() + estimateEncodedAttachmentSize(size);
 
-		if (totalSize > MAX_MESSAGE_SIZE * 0.7) {
-			throw new Error("Attachments leave too little room within the 5 MiB encoded message limit.");
+		if (estimatedSize > MAX_MESSAGE_SIZE) {
+			throw new Error(
+				"This file would exceed the 5 MiB sending limit. Remove a file or shorten your message and retry.",
+			);
 		}
-
+	}
+	private async uploadFile(file: File, transfer: AttachmentTransfer, signal: AbortSignal) {
 		const attachment = await mutate("attachments.begin", {
 			mailboxId: this.mailboxId,
 			draftId: this.id,
@@ -210,8 +356,10 @@ export class ComposeModel {
 		});
 
 		for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
+			signal.throwIfAborted();
 			const chunkEnd = offset + CHUNK_SIZE;
 			const bytes = new Uint8Array(await file.slice(offset, chunkEnd).arrayBuffer());
+			signal.throwIfAborted();
 			await mutate("attachments.upload", {
 				mailboxId: this.mailboxId,
 				id: attachment.id,
@@ -219,18 +367,21 @@ export class ComposeModel {
 				bytes,
 			});
 			const completed = Math.min(chunkEnd, file.size);
-			const completedPercent = (completed / file.size) * 100;
-			this.uploadProgress = `${file.name} · ${Math.round(completedPercent)}%`;
+			const progress = (completed / file.size) * 100;
+			transfer.progress = Math.round(progress);
 		}
 
-		this.attachmentIds = this.attachmentIds.concat(attachment.id);
-		this.attachments = this.attachments.concat(attachment);
+		return attachment;
 	}
 	removeAttachment(attachmentId: string) {
 		this.attachmentIds = this.attachmentIds.filter((id) => id !== attachmentId);
 		this.attachments = this.attachments.filter((attachment) => attachment.id !== attachmentId);
 	}
 	async send() {
+		if (!this.canSend) {
+			return false;
+		}
+
 		this.sending = true;
 		this.errorMessage = "";
 
@@ -280,6 +431,10 @@ export class ComposeModel {
 		});
 	}
 	destroy() {
+		this.destroyed = true;
+		this.detailsRequest?.abort();
+		this.activeTransfer?.abort();
+
 		if (this.saveTimer) {
 			clearTimeout(this.saveTimer);
 		}

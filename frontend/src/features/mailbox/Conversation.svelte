@@ -4,7 +4,7 @@
 	import type { Message } from "@flaremail/contracts";
 	import Icon from "../../components/ui/Icon.svelte";
 	import Popover from "../../components/ui/Popover.svelte";
-	import { downloadAttachment, readAttachment, formatFileSize } from "../../sdk/attachments";
+	import { downloadAttachment, readAttachment } from "../../sdk/attachments";
 	import { describeError } from "../../sdk/client";
 	import { readEmailChrome, renderEmailDocument } from "./render-email";
 	import { resizeEmailFrame } from "./resize-email";
@@ -12,6 +12,9 @@
 	import { theme } from "../settings/theme.svelte";
 	import { toast } from "svelte-sonner";
 	import { formatShortcut } from "../../keyboard/shortcuts";
+	import AttachmentPreview from "../attachments/AttachmentPreview.svelte";
+	import MessageAttachments from "../attachments/MessageAttachments.svelte";
+	import type { PreviewSelection } from "../attachments/preview-format";
 	let {
 		messages,
 		mailboxId,
@@ -34,6 +37,7 @@
 		onunread: () => void;
 	} = $props();
 	let loadRemoteImages = $state(false);
+	let preview = $state<PreviewSelection | null>(null);
 	let inlineImages = $state<Record<string, Record<string, string>>>({});
 	let imageVersion = 0;
 	const subject = $derived.by(() => messages[0]?.subject || "(no subject)");
@@ -188,6 +192,12 @@
 							aria-label="Reply to this message"
 							onclick={() => onreply(message, "reply")}><Icon name="reply" size={17} /></button
 						>
+						<button
+							class="icon-button"
+							title="Forward this message"
+							aria-label="Forward this message"
+							onclick={() => onreply(message, "forward")}><Icon name="forward" size={17} /></button
+						>
 					</div>
 					{#if message.html}<div class="image-notice">
 							<Icon name="image" size={13} /><span
@@ -216,20 +226,11 @@
 								: "This message has no text content."}
 						</div>{/if}
 					{#if message.attachments.length}<div class="attachments">
-							<span class="attachment-label"
-								><Icon name="attachment" size={13} />{message.attachments.length}
-								{message.attachments.length === 1 ? "attachment" : "attachments"}</span
-							>
-							<div class="attachment-list">
-								{#each message.attachments as attachment}<button
-										class="attachment-card"
-										onclick={() => saveAttachment(attachment.id)}
-										><span class="file-icon"><Icon name="attachment" size={19} /></span><span
-											><b>{attachment.filename}</b><small>{formatFileSize(attachment.size)}</small
-											></span
-										><Icon name="download" size={15} /></button
-									>{/each}
-							</div>
+							<MessageAttachments
+								attachments={message.attachments}
+								{mailboxId}
+								onpreview={(selection) => (preview = selection)}
+							/>
 						</div>{/if}
 				</article>{/each}
 			<div class="reply-actions">
@@ -259,6 +260,8 @@
 			</div>
 		</div>{/if}
 </div>
+
+<AttachmentPreview {mailboxId} bind:selection={preview} />
 
 <style>
 	.conversation {
@@ -410,55 +413,6 @@
 		margin-top: 25px;
 		padding-left: 43px;
 	}
-	.attachment-label {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 10px;
-		color: var(--color-muted);
-		margin-bottom: 12px;
-	}
-	.attachment-list {
-		display: flex;
-		gap: 10px;
-		flex-wrap: wrap;
-	}
-	.attachment-card {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		text-align: left;
-		border: 1px solid var(--color-border);
-		background: var(--color-surface-subtle);
-		border-radius: 9px;
-		padding: 12px;
-		color: var(--color-muted);
-		max-width: 100%;
-	}
-	.attachment-card > span:nth-child(2) {
-		min-width: 0;
-	}
-	.attachment-card b {
-		display: block;
-		font-size: 10px;
-		color: var(--color-text);
-		font-weight: 550;
-		max-width: 180px;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-		overflow: hidden;
-	}
-	.attachment-card small {
-		display: block;
-		font-size: 9px;
-		margin-top: 3px;
-	}
-	.file-icon {
-		color: var(--color-primary);
-		padding: 8px;
-		background: var(--color-primary-light);
-		border-radius: 6px;
-	}
 	.reply-actions {
 		display: flex;
 		gap: 9px;
@@ -575,9 +529,6 @@
 		}
 		.reply-actions kbd {
 			display: none;
-		}
-		.attachment-card b {
-			max-width: min(180px, 55vw);
 		}
 	}
 	@media (max-width: 400px) {
