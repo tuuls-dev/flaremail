@@ -78,8 +78,8 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 			MCP server URL
 			<input value={details.endpoint} readonly />
 			<small
-				>Use this URL to connect Flaremail from an agent. Agents can read and draft with the
-				permissions you choose. Sending is unavailable.</small
+				>Use this URL to connect Flaremail from an agent. Inbox permissions also cover attachments.
+				Agents cannot send email.</small
 			>
 		</label>
 		<button class="button setup-button" type="button" onclick={copySetupPrompt}>

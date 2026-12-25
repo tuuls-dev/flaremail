@@ -11,7 +11,27 @@ export {
 	createLabel,
 	removeLabel,
 } from "./service";
-export { getDraft, listDrafts, saveDraft, writeDraft, discardDraft } from "./drafts";
-export { beginUpload, uploadChunk, downloadChunk, copyAttachment } from "./blobs";
+export {
+	getDraft,
+	listDrafts,
+	saveDraft,
+	writeDraft,
+	discardDraft,
+	assertDraftEditable,
+} from "./drafts";
+export {
+	beginUpload,
+	uploadChunk,
+	downloadChunk,
+	copyAttachment,
+	listMessageAttachments,
+	requireMessageAttachment,
+	readMessageAttachmentChunk,
+	createDraftUpload,
+	writeUploadChunk,
+	assertAttachmentComplete,
+	copyStoredAttachment,
+	mapAttachmentRecord,
+} from "./blobs";
 export { sendMail } from "./send";
 export { ingestEmail } from "./ingest";

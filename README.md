@@ -107,7 +107,7 @@ Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development
 
 ## Connect agents
 
-Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can search and read mail without marking it as read, and save drafts that appear in Flaremail. This release does not expose a send tool. You can still send a saved draft yourself in webmail.
+Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can search and read mail without marking it as read, retrieve attachments, and save drafts with attachments. MCP does not expose a send tool. You can send a saved draft yourself in webmail.
 
 ### Ask your agent to connect
 
@@ -125,6 +125,14 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 ```
 
 To change access later, use **Agent connections** to reduce permissions or revoke a connection. To add permissions, reconnect and approve the new access. Revocation blocks future calls but does not remove data the client already received.
+
+### Use attachments over MCP
+
+- **Read:** `readThread` reports each message's attachment count. Pass its local message ID to `listMessageAttachments`, following `nextOffset` until it is null. To retrieve a file, start `readAttachmentChunk` at index 0 and follow `nextIndex` until null. Base64-decode each response separately and concatenate the bytes.
+- **Upload:** Create a draft, then call `beginDraftAttachment` with the filename and total size in bytes. Use the returned upload ID and chunk size to send zero-based chunks with `uploadDraftAttachmentChunk`. Encode each chunk separately as base64; only the last may be shorter. For an empty file, skip the chunk calls. Call `finishDraftAttachment` with the draft's last known version to make the file visible in webmail.
+- **Reuse:** With both read and draft permissions, call `copyAttachmentToDraft` to copy a message attachment into a draft made by the same connection in that inbox. Copying and finalizing an upload both return the new draft version; use it for the next draft edit.
+
+Existing read and draft grants include attachments. Transfers use tool data, not a client-specific file picker or a public download link. The normal encoded email size limit still applies when you send in webmail.
 
 ### Enable the MCP endpoint
 

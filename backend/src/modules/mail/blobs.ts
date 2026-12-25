@@ -57,6 +57,109 @@ export function mapAttachmentRecord(record: import("@libsql/client").Row): Attac
 	};
 }
 
+type MessageAttachment = {
+	mailboxId: string;
+	messageId?: string;
+	attachmentId: string;
+};
+
+const messageAttachmentRecords = `FROM message_attachments a
+	JOIN messages m ON m.id=a.message_id
+	JOIN blobs b ON b.id=a.blob_id AND b.mailbox_id=m.mailbox_id`;
+
+// Call after authorizing read access to the mailbox.
+export async function listMessageAttachments(
+	database: Executor,
+	input: { mailboxId: string; messageId: string; offset: number },
+) {
+	const message = await findRecord(
+		database,
+		"SELECT id FROM messages WHERE id=? AND mailbox_id=?",
+		[input.messageId, input.mailboxId],
+	);
+
+	if (!message) {
+		throw new AppError("NOT_FOUND", "Message not found in this inbox.");
+	}
+
+	const pageSize = 32;
+	const extraRowLimit = pageSize + 1;
+	const result = await database.execute({
+		sql: `SELECT b.* ${messageAttachmentRecords} WHERE m.mailbox_id=? AND a.message_id=?
+			ORDER BY a.blob_id LIMIT ? OFFSET ?`,
+		args: [input.mailboxId, input.messageId, extraRowLimit, input.offset],
+	});
+	return {
+		attachments: result.rows.slice(0, pageSize).map(mapAttachmentRecord),
+		nextOffset: result.rows.length > pageSize ? input.offset + pageSize : null,
+	};
+}
+
+export async function requireMessageAttachment(database: Executor, input: MessageAttachment) {
+	const messageId = input.messageId ?? null;
+	const attachment = await findRecord(
+		database,
+		`SELECT b.* ${messageAttachmentRecords}
+			WHERE b.id=? AND m.mailbox_id=? AND (? IS NULL OR a.message_id=?) LIMIT 1`,
+		[input.attachmentId, input.mailboxId, messageId, messageId],
+	);
+
+	if (!attachment) {
+		throw new AppError("NOT_FOUND", "Original attachment not found.");
+	}
+
+	return mapAttachmentRecord(attachment);
+}
+
+async function readStoredChunk(
+	database: Executor,
+	attachmentId: string,
+	index: number,
+	expectedSize: number,
+) {
+	const chunk = await findRecord(
+		database,
+		"SELECT bytes FROM blob_chunks WHERE blob_id=? AND chunk_index=?",
+		[attachmentId, index],
+	);
+
+	if (!(chunk?.bytes instanceof ArrayBuffer)) {
+		throw new AppError("CONFLICT", "This attachment has not finished uploading.");
+	}
+
+	const bytes = new Uint8Array(chunk.bytes);
+
+	if (bytes.length !== expectedSize) {
+		throw new AppError("CONFLICT", "Attachment is incomplete.");
+	}
+
+	return bytes;
+}
+
+// Unlike webmail's general blob download, this only serves files linked to the selected message.
+export async function readMessageAttachmentChunk(
+	database: Executor,
+	input: Required<MessageAttachment> & { index: number },
+) {
+	const attachment = await requireMessageAttachment(database, input);
+	const remainingSize = attachment.size - input.index * CHUNK_SIZE;
+	const emptyAttachment = attachment.size === 0 && input.index === 0;
+
+	if (remainingSize <= 0 && !emptyAttachment) {
+		throw new AppError("NOT_FOUND", "Chunk not found.");
+	}
+
+	const expectedSize = Math.min(CHUNK_SIZE, remainingSize);
+	const bytes = emptyAttachment
+		? new Uint8Array()
+		: await readStoredChunk(database, attachment.id, input.index, expectedSize);
+	return {
+		attachment,
+		bytes,
+		nextIndex: remainingSize > CHUNK_SIZE ? input.index + 1 : null,
+	};
+}
+
 export async function readBlob(database: Executor, id: string): Promise<Uint8Array> {
 	const blob = await findRecord(database, "SELECT size FROM blobs WHERE id=?", [id]);
 
@@ -68,24 +171,10 @@ export async function readBlob(database: Executor, id: string): Promise<Uint8Arr
 	const bytes = new Uint8Array(size);
 
 	for (let offset = 0; offset < size; offset += CHUNK_SIZE) {
-		const chunk = await findRecord(
-			database,
-			"SELECT bytes FROM blob_chunks WHERE blob_id=? AND chunk_index=?",
-			[id, offset / CHUNK_SIZE],
-		);
-
-		if (!chunk?.bytes || !(chunk.bytes instanceof ArrayBuffer)) {
-			throw new AppError("CONFLICT", "This attachment has not finished uploading.");
-		}
-
-		const content = new Uint8Array(chunk.bytes);
-
 		const remainingSize = size - offset;
-
-		if (content.length !== Math.min(CHUNK_SIZE, remainingSize)) {
-			throw new AppError("CONFLICT", "Attachment is incomplete.");
-		}
-
+		const expectedSize = Math.min(CHUNK_SIZE, remainingSize);
+		const index = offset / CHUNK_SIZE;
+		const content = await readStoredChunk(database, id, index, expectedSize);
 		bytes.set(content, offset);
 	}
 
@@ -108,13 +197,22 @@ export async function beginUpload(
 		throw new AppError("NOT_FOUND", "Save the draft before adding attachments.");
 	}
 
-	const id = crypto.randomUUID();
+	return createDraftUpload(database, user!.id, input);
+}
+
+// Call after authorizing edits to the destination draft.
+export async function createDraftUpload(
+	database: Executor,
+	userId: string,
+	input: Params<"attachments.begin">,
+	attachmentId: string = crypto.randomUUID(),
+) {
 	await database.execute({
 		sql: "INSERT INTO blobs (id,mailbox_id,owner_id,draft_id,filename,content_type,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
 		args: [
-			id,
+			attachmentId,
 			input.mailboxId,
-			user!.id,
+			userId,
 			input.draftId,
 			input.filename,
 			input.contentType,
@@ -123,12 +221,46 @@ export async function beginUpload(
 		],
 	});
 	return {
-		id,
+		id: attachmentId,
 		filename: input.filename,
 		contentType: input.contentType,
 		size: input.size,
 		contentId: null,
 	};
+}
+
+export async function writeUploadChunk(
+	database: Executor,
+	attachment: { id: string; size: number },
+	index: number,
+	bytes: Uint8Array,
+) {
+	const bytesRemaining = attachment.size - index * CHUNK_SIZE;
+	const expectedSize = Math.min(CHUNK_SIZE, bytesRemaining);
+
+	if (bytes.length !== expectedSize || expectedSize <= 0) {
+		throw new AppError("VALIDATION", "Unexpected attachment chunk size.");
+	}
+
+	await database.execute({
+		sql: "INSERT INTO blob_chunks (blob_id,chunk_index,bytes) VALUES (?,?,?) ON CONFLICT(blob_id,chunk_index) DO UPDATE SET bytes=excluded.bytes",
+		args: [attachment.id, index, bytes],
+	});
+}
+
+export async function assertAttachmentComplete(database: Executor, attachment: Attachment) {
+	const unroundedChunkCount = attachment.size / CHUNK_SIZE;
+	const chunkCount = Math.ceil(unroundedChunkCount);
+	const validChunks = await findRecord(
+		database,
+		`SELECT COUNT(*) AS count FROM blob_chunks WHERE blob_id=? AND chunk_index>=0
+			AND chunk_index<? AND typeof(bytes)='blob' AND length(bytes)=MIN(?, ? - chunk_index * ?)`,
+		[attachment.id, chunkCount, CHUNK_SIZE, attachment.size, CHUNK_SIZE],
+	);
+
+	if (readNumberField(validChunks!, "count") !== chunkCount) {
+		throw new AppError("CONFLICT", "This attachment has not finished uploading.");
+	}
 }
 
 export async function uploadChunk(
@@ -151,17 +283,12 @@ export async function uploadChunk(
 			);
 		}
 
-		const bytesRemaining = readNumberField(blob, "size") - input.index * CHUNK_SIZE;
-		const expected = Math.min(CHUNK_SIZE, bytesRemaining);
-
-		if (input.bytes.length !== expected || expected <= 0) {
-			throw new AppError("VALIDATION", "Unexpected attachment chunk size.");
-		}
-
-		await transactionDatabase.execute({
-			sql: "INSERT INTO blob_chunks (blob_id,chunk_index,bytes) VALUES (?,?,?) ON CONFLICT(blob_id,chunk_index) DO UPDATE SET bytes=excluded.bytes",
-			args: [input.id, input.index, input.bytes],
-		});
+		await writeUploadChunk(
+			transactionDatabase,
+			mapAttachmentRecord(blob),
+			input.index,
+			input.bytes,
+		);
 	});
 	return { ok: true as const };
 }
@@ -230,25 +357,26 @@ export async function copyAttachment(
 			throw new AppError("CONFLICT", "This draft is already sending.");
 		}
 
-		const attachment = await findRecord(
-			transactionDatabase,
-			"SELECT b.* FROM blobs b JOIN message_attachments a ON a.blob_id=b.id JOIN messages m ON m.id=a.message_id WHERE b.id=? AND m.mailbox_id=? LIMIT 1",
-			[params.attachmentId, params.mailboxId],
-		);
-
-		if (!attachment) {
-			throw new AppError("NOT_FOUND", "Original attachment not found.");
-		}
-
-		const attachmentId = crypto.randomUUID();
-		await transactionDatabase.execute({
-			sql: "INSERT INTO blobs (id,mailbox_id,owner_id,draft_id,filename,content_type,size,content_id,created_at) SELECT ?,mailbox_id,?,?,filename,content_type,size,content_id,? FROM blobs WHERE id=?",
-			args: [attachmentId, user!.id, params.draftId, Date.now(), params.attachmentId],
-		});
-		await transactionDatabase.execute({
-			sql: "INSERT INTO blob_chunks (blob_id,chunk_index,bytes) SELECT ?,chunk_index,bytes FROM blob_chunks WHERE blob_id=?",
-			args: [attachmentId, params.attachmentId],
-		});
-		return Object.assign(mapAttachmentRecord(attachment), { id: attachmentId });
+		const source = await requireMessageAttachment(transactionDatabase, params);
+		return copyStoredAttachment(transactionDatabase, source, user!.id, params.draftId);
 	});
+}
+
+// Call in a write transaction after authorizing the source and destination.
+export async function copyStoredAttachment(
+	database: Executor,
+	source: Attachment,
+	userId: string,
+	draftId: string,
+) {
+	const attachmentId = crypto.randomUUID();
+	await database.execute({
+		sql: "INSERT INTO blobs (id,mailbox_id,owner_id,draft_id,filename,content_type,size,content_id,created_at) SELECT ?,mailbox_id,?,?,filename,content_type,size,content_id,? FROM blobs WHERE id=?",
+		args: [attachmentId, userId, draftId, Date.now(), source.id],
+	});
+	await database.execute({
+		sql: "INSERT INTO blob_chunks (blob_id,chunk_index,bytes) SELECT ?,chunk_index,bytes FROM blob_chunks WHERE blob_id=?",
+		args: [attachmentId, source.id],
+	});
+	return Object.assign({}, source, { id: attachmentId });
 }

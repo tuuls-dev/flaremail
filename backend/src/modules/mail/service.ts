@@ -71,10 +71,11 @@ export async function readThreadText(database: Database, user: User, input: Thre
 	const resultLimit = pageSize + 1;
 	const resultOffset = messageId ? 0 : input.offset;
 	const result = await database.execute({
-		sql: `SELECT id,substr(subject,1,998) AS subject,substr(sender,1,320) AS sender,
+		sql: `SELECT m.id,substr(subject,1,998) AS subject,substr(sender,1,320) AS sender,
 		substr(reply_to,1,320) AS reply_to,received_at,direction,
-		substr(text,?,?) AS text,length(text)>? AS truncated
-		FROM messages WHERE mailbox_id=? AND thread_id=? AND (? IS NULL OR id=?)
+		substr(text,?,?) AS text,length(text)>? AS truncated,
+		(SELECT COUNT(*) FROM message_attachments a WHERE a.message_id=m.id) AS attachment_count
+		FROM messages m WHERE mailbox_id=? AND thread_id=? AND (? IS NULL OR m.id=?)
 		ORDER BY received_at DESC,id DESC LIMIT ? OFFSET ?`,
 		args: [
 			textStart,
@@ -102,6 +103,7 @@ export async function readThreadText(database: Database, user: User, input: Thre
 		direction: readStringField(record, "direction"),
 		text: readStringField(record, "text"),
 		nextTextOffset: record.truncated ? nextTextOffset : null,
+		attachmentCount: readNumberField(record, "attachment_count"),
 	}));
 	const nextOffset = input.offset + messages.length;
 	return {

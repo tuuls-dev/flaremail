@@ -99,8 +99,8 @@
 				{#each consent.mailboxes as mailbox (mailbox.mailboxId)}
 					<fieldset disabled={submitting}>
 						<legend>{mailbox.address}</legend>
-						<Checkbox label="Read and search" showLabel bind:checked={mailbox.read} />
-						<Checkbox label="Save drafts" showLabel bind:checked={mailbox.draft} />
+						<Checkbox label="Read mail and attachments" showLabel bind:checked={mailbox.read} />
+						<Checkbox label="Save drafts with attachments" showLabel bind:checked={mailbox.draft} />
 					</fieldset>
 				{:else}
 					<p>You do not have an inbox to connect.</p>

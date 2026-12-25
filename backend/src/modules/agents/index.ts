@@ -10,3 +10,11 @@ export {
 	type AgentIdentity,
 } from "./connections";
 export { searchAgentMail, readAgentThread, createAgentDraft, updateAgentDraft } from "./mail";
+export {
+	listAgentMessageAttachments,
+	readAgentAttachmentChunk,
+	beginAgentDraftAttachment,
+	uploadAgentDraftAttachmentChunk,
+	finishAgentDraftAttachment,
+	copyAgentAttachmentToDraft,
+} from "./attachments";

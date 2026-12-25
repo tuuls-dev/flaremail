@@ -2,6 +2,7 @@ import { z } from "zod";
 import { id } from "./identity.ts";
 export const CHUNK_SIZE = 256 * 1024;
 export const MAX_MESSAGE_SIZE = 5 * 1024 * 1024;
+export const MAX_DRAFT_ATTACHMENTS = 32;
 export const attachmentSchema = z.object({
 	id,
 	filename: z.string(),
@@ -59,7 +60,7 @@ export const draftInputSchema = z.object({
 	html: z.string().max(MAX_BODY_LENGTH),
 	text: z.string().max(MAX_BODY_LENGTH),
 	replyToMessageId: z.string().nullable(),
-	attachmentIds: z.array(id).max(32),
+	attachmentIds: z.array(id).max(MAX_DRAFT_ATTACHMENTS),
 });
 export const draftSchema = draftInputSchema.extend({
 	updatedAt: z.number(),

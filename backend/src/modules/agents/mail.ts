@@ -5,6 +5,7 @@ import {
 	readStringField,
 	runInTransaction,
 	type Database,
+	type Executor,
 } from "../../platform/database/client";
 import { recordAuditEvent } from "../audit/index";
 import { requireAgentMailbox, type AgentIdentity } from "./connections";
@@ -135,26 +136,11 @@ export async function updateAgentDraft(
 	input: AgentDraftContent & { draftId: string; version: number },
 ) {
 	return runInTransaction(database, async (transaction) => {
-		const { user, mailbox } = await requireAgentMailbox(
-			transaction,
-			identity,
-			input.mailboxId,
-			"draft",
-		);
-		const owned = await findRecord(
-			transaction,
-			"SELECT draft_id FROM agent_drafts WHERE draft_id=? AND connection_id=?",
-			[input.draftId, identity.connectionId],
-		);
-
-		if (!owned) {
-			throw new AppError("NOT_FOUND", "This connection did not create that draft.");
-		}
-
-		const previous = await getDraft(transaction, user, {
-			mailboxId: input.mailboxId,
-			id: input.draftId,
-		});
+		const {
+			user,
+			mailbox,
+			draft: previous,
+		} = await requireAgentDraft(transaction, identity, input);
 		const html = previous.text === input.text ? previous.html : renderDraftText(input.text);
 		const draft = Object.assign({}, previous, input, { html });
 		await writeDraft(transaction, user, draft);
@@ -172,4 +158,24 @@ export async function updateAgentDraft(
 			url: buildMailboxUrl(origin, mailbox.orgId, mailbox.id, "drafts"),
 		};
 	});
+}
+
+export async function requireAgentDraft(
+	database: Executor,
+	identity: AgentIdentity,
+	input: { mailboxId: string; draftId: string },
+) {
+	const { user, mailbox } = await requireAgentMailbox(database, identity, input.mailboxId, "draft");
+	const owned = await findRecord(
+		database,
+		"SELECT draft_id FROM agent_drafts WHERE draft_id=? AND connection_id=?",
+		[input.draftId, identity.connectionId],
+	);
+
+	if (!owned) {
+		throw new AppError("NOT_FOUND", "This connection did not create that draft.");
+	}
+
+	const draft = await getDraft(database, user, { mailboxId: input.mailboxId, id: input.draftId });
+	return { user, mailbox, draft };
 }

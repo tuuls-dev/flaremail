@@ -1,5 +1,5 @@
 /* eslint-disable no-await-in-loop -- Upload attachment chunks sequentially and stop immediately on failure. */
-import { CHUNK_SIZE, MAX_MESSAGE_SIZE } from "@flaremail/contracts";
+import { CHUNK_SIZE, MAX_DRAFT_ATTACHMENTS, MAX_MESSAGE_SIZE } from "@flaremail/contracts";
 import type { DraftInput, Draft, Attachment } from "@flaremail/contracts";
 import { mutate, query, describeError } from "../../sdk/client";
 export class ComposeModel {
@@ -190,8 +190,8 @@ export class ComposeModel {
 		}
 	}
 	private async uploadFile(file: File) {
-		if (this.attachmentIds.length >= 32) {
-			throw new Error("A message may have at most 32 attachments.");
+		if (this.attachmentIds.length >= MAX_DRAFT_ATTACHMENTS) {
+			throw new Error(`A message may have at most ${MAX_DRAFT_ATTACHMENTS} attachments.`);
 		}
 
 		const totalSize =
