@@ -109,8 +109,10 @@
 	}
 	main {
 		display: flex;
+		flex-direction: column;
 		align-items: center;
 		justify-content: center;
+		min-width: 0;
 		padding: 48px 36px;
 	}
 	@media (max-width: 800px) {
@@ -127,7 +129,10 @@
 			display: none;
 		}
 		main {
-			padding: 32px 24px;
+			align-items: center;
+			justify-content: flex-start;
+			overflow: auto;
+			padding: 32px 24px max(32px, env(safe-area-inset-bottom));
 		}
 	}
 	@media (max-width: 400px) {
@@ -135,7 +140,7 @@
 			padding: 16px;
 		}
 		main {
-			padding: 24px 16px;
+			padding: 24px 16px max(24px, env(safe-area-inset-bottom));
 		}
 	}
 </style>

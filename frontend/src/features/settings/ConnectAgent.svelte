@@ -72,59 +72,81 @@
 <svelte:head><title>Connect an agent · Flaremail</title></svelte:head>
 
 {#if framed}
-	<AuthLayout><p>Open this request in its own tab to continue.</p></AuthLayout>
+	<AuthLayout>
+		<div class="consent"><p>Open this request in its own tab to continue.</p></div>
+	</AuthLayout>
 {:else if !authState.session}
 	<Login onsignedin={loadConsent} />
 {:else}
 	<AuthLayout>
-		<h1>Connect an agent</h1>
-		{#if loading}
-			<p>Loading the access request…</p>
-		{:else if consent}
-			<p>
-				<strong>{consent.clientName}</strong> ({consent.clientDomain ?? consent.redirectHost}) is
-				requesting access to inboxes for {consent.accountEmail}.
-			</p>
-			{#if consent.clientDomain && consent.clientDomain !== consent.redirectHost}
-				<p>After approval, Flaremail returns you to {consent.redirectHost}.</p>
+		<div class="consent">
+			<h1>Connect an agent</h1>
+			{#if loading}
+				<p>Loading the access request…</p>
+			{:else if consent}
+				<p class="request">
+					<strong>{consent.clientName}</strong> ({consent.clientDomain ?? consent.redirectHost}) is
+					requesting access to inboxes for {consent.accountEmail}.
+				</p>
+				{#if consent.clientDomain && consent.clientDomain !== consent.redirectHost}
+					<p class="request">After approval, Flaremail returns you to {consent.redirectHost}.</p>
+				{/if}
+				<p class="muted">Choose what this client can read or draft. It cannot send email.</p>
+				<form
+					class="form-stack"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void submitConsent(true);
+					}}
+				>
+					{#each consent.mailboxes as mailbox (mailbox.mailboxId)}
+						<fieldset disabled={submitting}>
+							<legend>{mailbox.address}</legend>
+							<Checkbox label="Read mail and attachments" showLabel bind:checked={mailbox.read} />
+							<Checkbox
+								label="Save drafts with attachments"
+								showLabel
+								bind:checked={mailbox.draft}
+							/>
+						</fieldset>
+					{:else}
+						<p>You do not have an inbox to connect.</p>
+					{/each}
+					<div class="actions">
+						<button
+							class="button"
+							type="button"
+							disabled={submitting}
+							onclick={() => submitConsent(false)}>Decline</button
+						>
+						<button class="button primary" disabled={!hasGrants || submitting}
+							>Allow selected access</button
+						>
+					</div>
+				</form>
 			{/if}
-			<p class="muted">Choose what this client can read or draft. It cannot send email.</p>
-			<form
-				class="form-stack"
-				onsubmit={(event) => {
-					event.preventDefault();
-					void submitConsent(true);
-				}}
-			>
-				{#each consent.mailboxes as mailbox (mailbox.mailboxId)}
-					<fieldset disabled={submitting}>
-						<legend>{mailbox.address}</legend>
-						<Checkbox label="Read mail and attachments" showLabel bind:checked={mailbox.read} />
-						<Checkbox label="Save drafts with attachments" showLabel bind:checked={mailbox.draft} />
-					</fieldset>
-				{:else}
-					<p>You do not have an inbox to connect.</p>
-				{/each}
-				<div class="actions">
-					<button
-						class="button"
-						type="button"
-						disabled={submitting}
-						onclick={() => submitConsent(false)}>Decline</button
-					>
-					<button class="button primary" disabled={!hasGrants || submitting}
-						>Allow selected access</button
-					>
-				</div>
-			</form>
-		{/if}
-		{#if errorMessage}<p class="form-error" role="alert">{errorMessage}</p>{/if}
+			{#if errorMessage}<p class="form-error" role="alert">{errorMessage}</p>{/if}
+		</div>
 	</AuthLayout>
 {/if}
 
 <style>
+	.consent {
+		width: 100%;
+		max-width: 440px;
+		min-width: 0;
+	}
+	.consent h1 {
+		margin-bottom: 16px;
+	}
+	.request {
+		overflow-wrap: anywhere;
+	}
 	fieldset {
-		border: 1px solid var(--border);
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		border: 1px solid var(--color-border);
 		padding: 8px 12px 12px;
 		border-radius: 8px;
 		min-width: 0;
@@ -135,5 +157,16 @@
 		justify-content: flex-end;
 		gap: 8px;
 		flex-wrap: wrap;
+	}
+	@media (max-width: 600px) {
+		.actions {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.actions .button {
+			width: 100%;
+			min-height: 44px;
+			white-space: normal;
+		}
 	}
 </style>

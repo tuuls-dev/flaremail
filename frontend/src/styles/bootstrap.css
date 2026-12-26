@@ -317,4 +317,11 @@ kbd {
 		min-height: 36px;
 		padding: 6px 12px;
 	}
+	.field input,
+	.field select,
+	.field textarea,
+	.text-input {
+		font-size: 16px;
+		min-height: 44px;
+	}
 }

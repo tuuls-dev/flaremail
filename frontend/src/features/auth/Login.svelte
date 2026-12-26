@@ -85,4 +85,10 @@
 		line-height: 1.8;
 		margin: 26px 0 0;
 	}
+	@media (max-width: 600px) {
+		.submit {
+			font-size: 16px;
+			min-height: 44px;
+		}
+	}
 </style>
