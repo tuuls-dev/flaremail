@@ -12,9 +12,10 @@ One installation can serve several organizations and domains. People sign in wit
 
 - **An inbox built around conversations.** Search sender, subject, and message text; organize mail with stars, labels, archive, and trash; use bulk actions and undo for archive/trash.
 - **Personal and shared mailboxes.** Grant active organization members access to read and send. Shared mailboxes share read, star, folder, and label state; drafts stay private to their author.
-- **A full composer.** Rich text, attachments, Cc/Bcc, replies, reply-all, and forwarding, with saved drafts and conflict detection across tabs.
+- **A full composer.** Rich text, attachments, Cc/Bcc, replies, reply-all, and forwarding, with saved drafts, conflict detection across tabs, attachment previews, and bulk draft send or discard.
 - **Organization administration.** Manage domains, mailboxes, memberships, roles, and password resets without treating administrative authority as automatic inbox access.
 - **Keyboard-friendly webmail.** Responsive layouts, light and dark themes, shortcut help, and a reading pane on larger screens.
+- **Scoped agent connections.** Connect a remote MCP client with OAuth, then grant per-inbox read, draft, send, reply, and reply-all permissions. Agents can search and read mail without marking it read, manage drafts and attachments, and deliver mail only when those outbound permissions are granted.
 - **Deliberate mail handling.** Duplicate inbound deliveries are deduplicated. Send attempts use persistent reservations and idempotency keys; ambiguous provider outcomes are held for operator review.
 - **Isolated message rendering.** Incoming HTML is sanitized on the server and in the browser, displayed in a sandboxed iframe, and kept from loading remote images until the reader allows them.
 
@@ -30,7 +31,7 @@ flowchart LR
     Routing["Cloudflare Email Routing"] -->|"Native email event"| App
 ```
 
-The application Worker serves the browser assets and API and receives inbound mail directly from Cloudflare Email Routing. Turso stores metadata, drafts, raw MIME, and attachments, with binary content split into 256 KiB chunks. No separate object store is required.
+The application Worker serves the browser assets and API, receives inbound mail directly from Cloudflare Email Routing, and can expose a remote MCP endpoint at `/mcp`. Turso stores metadata, drafts, raw MIME, attachments, and agent connections, with binary content split into 256 KiB chunks. MCP OAuth state uses a dedicated Workers KV namespace. No separate object store is required.
 
 | Layer       | Technology                                             |
 | ----------- | ------------------------------------------------------ |
@@ -47,7 +48,7 @@ Local development runs the same application Worker and database client as produc
 
 ### 1. Prepare your environment
 
-You’ll need [Bun 1.4.4](https://bun.com/docs/installation), Node.js 22.12 or later, and a dedicated **Turso Cloud development database** with an auth token. Local development still connects to Turso Cloud; it does not start an on-disk database. Cloudflare mail configuration is only needed when you’re ready for real delivery.
+You’ll need [Bun 1.4.4](https://bun.com/docs/installation), Node.js 22.19 or later, and a dedicated **Turso Cloud development database** with an auth token. The Cloudflare CLI (`cf`) loads [`frontend/cloudflare.config.ts`](frontend/cloudflare.config.ts) on Node.js and does not support running that file under Bun. Local development still connects to Turso Cloud; it does not start an on-disk database. Cloudflare mail configuration is only needed when you’re ready for real delivery.
 
 ```sh
 git clone https://github.com/tuuls-dev/flaremail.git
@@ -101,13 +102,15 @@ Replace the address with your configured mailbox. You can now read, search, comp
 | `TURSO_AUTH_TOKEN`   | Required Worker secret and database script environment variable. Use a database-scoped token.                         |
 | `APP_ORIGIN`         | Optional exact origin for deployments that need an additional allowed origin. An empty value uses the request origin. |
 | `SEND_MODE`          | `simulate` stores a Sent copy without external delivery; `live` calls the native email binding.                       |
-| `EMAIL`              | Main Worker’s `send_email` binding, already declared in its Wrangler configuration.                                   |
+| `EMAIL`              | Worker `sendEmail` binding, already declared in [`frontend/cloudflare.config.ts`](frontend/cloudflare.config.ts).     |
+| `MCP_ORIGIN`         | Exact public origin for the MCP endpoint, such as `https://mail.example.com`. Required together with `OAUTH_KV`.      |
+| `OAUTH_KV`           | Workers KV binding for MCP OAuth state. Required together with `MCP_ORIGIN`.                                          |
 
-Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development secrets in the root `.dev.vars` and supply production secrets through the deployment path you choose.
+Application defaults live in [`frontend/cloudflare.config.ts`](frontend/cloudflare.config.ts). Put development secrets in the root `.dev.vars` and supply production secrets through the deployment path you choose. The MCP endpoint stays disabled unless both `MCP_ORIGIN` and `OAUTH_KV` are set, and `MCP_ORIGIN` must match the request origin.
 
 ## Connect agents
 
-Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can read mail without marking it as read, save drafts with attachments, and deliver mail if you grant Send, Reply, or Reply All. These are separate permissions for each inbox and are off for existing connections until you reconnect and grant them.
+Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can search and read mail without marking it as read, save drafts with attachments, and deliver mail if you grant Send, Reply, or Reply All. These are separate permissions for each inbox and are off for existing connections until you reconnect and grant them.
 
 ### Ask your agent to connect
 
@@ -125,6 +128,14 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 ```
 
 To change access later, use **Agent connections** to reduce permissions or revoke a connection. To add permissions, reconnect and approve the new access. Revocation blocks future calls but does not remove data the client already received.
+
+### Read mail and save drafts over MCP
+
+- **List inboxes:** Call `listInboxes` to see the addresses and permissions granted to this connection.
+- **Search:** Call `searchMail` with `mailboxId`, optional `search` text, `folder` (`all`, `inbox`, `sent`, or `archive`), and `offset`. Follow `nextOffset` until it is null. Trash is not searchable over MCP.
+- **Read:** Call `readThread` with `mailboxId` and `threadId`. Reading does not mark messages as read. For a long message, pass its local ID as `messageId` and follow `nextTextOffset` as `textOffset`.
+- **Create a draft:** Call `createDraft` with `mailboxId`, recipients, `subject`, and plain `text`. For a reply draft, also pass the received message's local ID as `replyToId`.
+- **Update a draft:** Call `updateDraft` with the draft ID, last known `version`, and the replacement recipients, subject, and text. Only drafts created by this connection can be changed.
 
 ### Send and reply over MCP
 
@@ -148,23 +159,21 @@ Existing read and draft grants include attachments. Transfers use tool data, not
 If the MCP server URL is missing, an instance operator needs to enable it. To get help from a coding agent with access to this repository, copy this prompt:
 
 ```text
-Help me enable Flaremail's MCP endpoint on my Cloudflare deployment. Inspect the repository and identify the target Worker and public HTTPS origin. Use cf, if installed, for Cloudflare account and KV tasks; use the repository's existing Wrangler deployment workflow. Help me apply the database migrations, configure a dedicated OAUTH_KV binding and set MCP_ORIGIN to the public origin. Confirm the target environment before changing a deployment or database. After deployment, give me the MCP URL and verify that it advertises OAuth.
+Help me enable Flaremail's MCP endpoint on my Cloudflare deployment. Inspect the repository and identify the target Worker and public HTTPS origin. Use cf, if installed, for Cloudflare account and KV tasks; use the repository's existing cf deployment workflow. Help me apply the database migrations, configure a dedicated OAUTH_KV binding and set MCP_ORIGIN to the public origin in frontend/cloudflare.config.ts. Confirm the target environment before changing a deployment or database. After deployment, give me the MCP URL and verify that it advertises OAuth.
 ```
 
 1. Run the database migrations for the deployment, including the agent connections and outbound permissions migrations, before deploying the Worker.
-2. Create a [Workers KV namespace](https://developers.cloudflare.com/kv/get-started/) for OAuth state. Add its ID to the deployment's Wrangler config and set the exact public origin where users sign in:
+2. Create a [Workers KV namespace](https://developers.cloudflare.com/kv/get-started/) for OAuth state, for example with `cf kv namespaces create --title flaremail-oauth`. Add its ID and the exact public origin where users sign in to [`frontend/cloudflare.config.ts`](frontend/cloudflare.config.ts):
 
-   ```jsonc
-   "kv_namespaces": [
-     { "binding": "OAUTH_KV", "id": "<your-kv-namespace-id>" }
-   ],
-   "vars": {
-     // Keep your deployment's other variables.
-     "MCP_ORIGIN": "https://mail.example.com"
+   ```ts
+   env: {
+     // Keep the existing EMAIL, APP_ORIGIN, SEND_MODE, and Turso bindings.
+     OAUTH_KV: bindings.kv({ id: "<your-kv-namespace-id>" }),
+     MCP_ORIGIN: bindings.text("https://mail.example.com"),
    }
    ```
 
-   Use a separate namespace for development. The endpoint is disabled unless both settings are present. Remote clients need an HTTPS URL; loopback HTTP is supported for local testing.
+   Use a separate namespace for development. The endpoint is disabled unless both settings are present. Remote clients need an HTTPS URL; loopback HTTP is supported for local testing. After changing bindings, run `bun run types`.
 
 3. Deploy through the existing [deployment workflow](#deploy), then copy the setup prompt from **Account settings → Agent connections**.
 
@@ -208,16 +217,17 @@ backend/
   migrations/      Typed Migratrom migrations
   scripts/         Development, database, and maintenance tools
   src/
-    modules/       Identity, organizations, domains, mailboxes, mail, audit
+    modules/       Identity, organizations, domains, mailboxes, mail, agents, audit
     platform/      Database, security, email, and logging adapters
-    transport/     RPC dispatch and inbound email handling
+    transport/     RPC dispatch, inbound email, and MCP/OAuth handling
   tests/           Integration fixtures and runtime checks
 frontend/
+  cloudflare.config.ts  Worker name, bindings, and compatibility settings
   docs/            Experience and interaction design
   src/
     app/           Router and layouts
     components/    Shared UI primitives
-    features/      Mail, compose, authentication, administration, settings
+    features/      Mail, compose, authentication, administration, settings, agent consent
     sdk/           Typed RPC and attachment client
   tests/e2e/       Browser verification checklist
 ```
@@ -228,15 +238,15 @@ Use **Use this template** on GitHub to start an independent repository, or **For
 
 Before deploying, follow the [production database setup](backend/docs/operations.md#prepare-production) to create your Turso database, apply migrations, and create the first administrator. You’ll also need a Workers Paid account and a domain you control for live mail. [Cloudflare Email Service pricing](https://developers.cloudflare.com/email-service/platform/pricing/)
 
-### Deploy with Wrangler
+### Deploy with the Cloudflare CLI
 
-Clone your fork or template copy, then follow the [Wrangler deployment steps](backend/docs/operations.md#deploy-with-wrangler) to choose a Worker name and upload the Turso secrets with the first deploy.
+Clone your fork or template copy, then follow the [Cloudflare CLI deployment steps](backend/docs/operations.md#deploy-with-the-cloudflare-cli) to choose a Worker name and upload the Turso secrets with the first deploy.
 
 ### Deploy from the Cloudflare dashboard
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tuuls-dev/flaremail)
 
-The button creates a GitHub copy and deploys a Worker in your Cloudflare account. Have the initialized Turso database URL and token ready before you click it. See the [dashboard deployment steps](backend/docs/operations.md#deploy-from-the-cloudflare-dashboard) for Workers Builds settings and secret placement.
+The button creates a GitHub copy and deploys a Worker in your Cloudflare account. Have the initialized Turso database URL and token ready before you click it. Do not rely on the button to discover bindings from `frontend/cloudflare.config.ts`; set the Turso secrets on the Worker. See the [dashboard deployment steps](backend/docs/operations.md#deploy-from-the-cloudflare-dashboard) for Workers Builds settings and secret placement.
 
 After either deployment, follow the [mail setup guide](backend/docs/operations.md#cloudflare-email) to configure sending, routing, and DNS for your domain and verify delivery to your first mailbox.
 
@@ -248,8 +258,8 @@ After either deployment, follow the [mail setup guide](backend/docs/operations.m
 
 ## Documentation
 
-- [Architecture and invariants](backend/docs/architecture.md) — authorization, module boundaries, RPC, storage, and send semantics.
-- [Operations](backend/docs/operations.md) — production setup, email configuration, recovery, and maintenance.
+- [Architecture and invariants](backend/docs/architecture.md) — authorization, module boundaries, RPC, MCP, storage, and send semantics.
+- [Operations](backend/docs/operations.md) — production setup, MCP enablement, email configuration, recovery, and maintenance.
 - [Experience design](frontend/docs/experience.md) — layouts, workflows, accessibility, and interaction decisions.
 - [Browser verification](frontend/tests/e2e/README.md) — repeatable end-to-end scenarios.
 
