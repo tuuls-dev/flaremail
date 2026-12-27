@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import type { AgentConsent } from "@flaremail/contracts";
+	import { hasAgentPermissions, type AgentConsent } from "@flaremail/contracts";
 	import AuthLayout from "../../app/layouts/AuthLayout.svelte";
 	import Checkbox from "../../components/ui/Checkbox.svelte";
 	import Login from "../auth/Login.svelte";
@@ -10,7 +10,7 @@
 	let loading = $state(true);
 	let submitting = $state(false);
 	let errorMessage = $state("");
-	const hasGrants = $derived(consent?.mailboxes.some((mailbox) => mailbox.read || mailbox.draft));
+	const hasGrants = $derived(consent?.mailboxes.some(hasAgentPermissions));
 	const framed = window.top !== window.self;
 
 	async function loadConsent() {
@@ -47,7 +47,7 @@
 					handle: consent.handle,
 					accountId: consent.accountId,
 					approve,
-					grants: consent.mailboxes.filter((mailbox) => mailbox.read || mailbox.draft),
+					grants: consent.mailboxes.filter(hasAgentPermissions),
 				}),
 			});
 			const result = await response.json();
@@ -91,7 +91,9 @@
 				{#if consent.clientDomain && consent.clientDomain !== consent.redirectHost}
 					<p class="request">After approval, Flaremail returns you to {consent.redirectHost}.</p>
 				{/if}
-				<p class="muted">Choose what this client can read or draft. It cannot send email.</p>
+				<p class="muted">
+					Choose what this client can do in each inbox. Sending and replying deliver real email.
+				</p>
 				<form
 					class="form-stack"
 					onsubmit={(event) => {
@@ -108,6 +110,9 @@
 								showLabel
 								bind:checked={mailbox.draft}
 							/>
+							<Checkbox label="Send new email" showLabel bind:checked={mailbox.send} />
+							<Checkbox label="Reply to sender" showLabel bind:checked={mailbox.reply} />
+							<Checkbox label="Reply to all recipients" showLabel bind:checked={mailbox.replyAll} />
 						</fieldset>
 					{:else}
 						<p>You do not have an inbox to connect.</p>

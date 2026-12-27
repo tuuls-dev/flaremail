@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import type { AgentGrant, Result } from "@flaremail/contracts";
+	import { agentPermissions, type AgentGrant, type Result } from "@flaremail/contracts";
 	import { toast } from "svelte-sonner";
 	import Icon from "../../components/ui/Icon.svelte";
 	import { describeError, mutate, query } from "../../sdk/client";
@@ -9,6 +9,13 @@
 	let errorMessage = $state("");
 	let busy = $state(false);
 	let showSetupPrompt = $state(false);
+	const removalLabels = {
+		read: "Remove read access",
+		draft: "Remove draft access",
+		send: "Remove send access",
+		reply: "Remove reply access",
+		replyAll: "Remove reply-all access",
+	};
 	const setupPrompt = $derived.by(() => {
 		const endpoint = details?.endpoint;
 
@@ -23,7 +30,7 @@ Transport: Streamable HTTP. Authentication: OAuth.
 
 Add this as a custom remote MCP server if you can. If I need to configure it myself, show me the steps for this client. If custom remote MCP with OAuth isn't supported, tell me what is missing.
 
-When Flaremail asks for consent, let me sign in and choose which inboxes and permissions to grant. Once connected, call listInboxes and report the available inboxes and permissions. Don't read any messages or create a draft during setup. This server doesn't offer an email send tool.`;
+When Flaremail asks for consent, let me sign in and choose which inboxes and permissions to grant. Once connected, call listInboxes and report the available inboxes and permissions. Don't read messages, create drafts, send email, or reply during setup.`;
 	});
 
 	async function copySetupPrompt() {
@@ -78,8 +85,8 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 			MCP server URL
 			<input value={details.endpoint} readonly />
 			<small
-				>Use this URL to connect Flaremail from an agent. Inbox permissions also cover attachments.
-				Agents cannot send email.</small
+				>Use this URL to connect an agent to Flaremail. Sending, replying, and replying all require
+				separate permissions.</small
 			>
 		</label>
 		<button class="button setup-button" type="button" onclick={copySetupPrompt}>
@@ -109,30 +116,21 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 				{#each connection.mailboxes as mailbox (mailbox.mailboxId)}
 					<div class="mailbox">
 						<span>{mailbox.address}</span>
-						{#if mailbox.read}
-							<button
-								class="button"
-								disabled={busy}
-								onclick={() =>
-									changeConnection(connection.id, {
-										mailboxId: mailbox.mailboxId,
-										read: false,
-										draft: mailbox.draft,
-									})}>Remove read access</button
-							>
-						{/if}
-						{#if mailbox.draft}
-							<button
-								class="button"
-								disabled={busy}
-								onclick={() =>
-									changeConnection(connection.id, {
-										mailboxId: mailbox.mailboxId,
-										read: mailbox.read,
-										draft: false,
-									})}>Remove draft access</button
-							>
-						{/if}
+						{#each agentPermissions as permission (permission)}
+							{#if mailbox[permission]}
+								<button
+									class="button"
+									disabled={busy}
+									onclick={() =>
+										changeConnection(
+											connection.id,
+											Object.assign({}, mailbox, { [permission]: false }),
+										)}
+								>
+									{removalLabels[permission]}
+								</button>
+							{/if}
+						{/each}
 					</div>
 				{:else}
 					<p class="muted">This connection has no accessible inboxes.</p>

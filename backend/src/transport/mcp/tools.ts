@@ -1,7 +1,15 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
-import { AppError, attachmentSchema, CHUNK_SIZE, id, MAX_MESSAGE_SIZE } from "@flaremail/contracts";
+import {
+	AppError,
+	agentMailboxSchema,
+	attachmentSchema,
+	CHUNK_SIZE,
+	id,
+	MAX_MESSAGE_SIZE,
+	sendOutcomeSchema,
+} from "@flaremail/contracts";
 import { z } from "zod";
 import {
 	createAgentDraft,
@@ -10,6 +18,7 @@ import {
 	readAgentThread,
 	reserveAgentRequest,
 	searchAgentMail,
+	sendAgentMail,
 	updateAgentDraft,
 	beginAgentDraftAttachment,
 	copyAgentAttachmentToDraft,
@@ -20,7 +29,7 @@ import {
 	type AgentIdentity,
 } from "../../modules/agents/index";
 import { connectDatabase, type Database } from "../../platform/database/client";
-import { encodeBase64 } from "../../platform/email/sender";
+import { createSender, encodeBase64, type Sender } from "../../platform/email/sender";
 import { logEvent } from "../../platform/observability/log";
 import { agentScope, type AgentEnvironment } from "./configuration";
 
@@ -36,6 +45,7 @@ const draftInput = {
 };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const draftMutation = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const outboundMutation = { readOnlyHint: false, idempotentHint: true, openWorldHint: true };
 const nextOffset = z.number().int().nullable();
 const maximumDraftVersion = Number.MAX_SAFE_INTEGER - 1;
 const draftVersion = z.number().int().min(1).max(maximumDraftVersion);
@@ -45,6 +55,18 @@ const draftOutput = {
 	status: z.literal("draft"),
 	url: z.url(),
 };
+
+const sendKey = z
+	.uuid()
+	.describe(
+		"Unique per send. Reuse the same key and inputs after a timeout; do not resend an unknown delivery.",
+	);
+const directReplyInput = z.strictObject({
+	mailboxId: id,
+	replyToId: id,
+	text: draftInput.text,
+	idempotencyKey: sendKey,
+});
 
 export const agentTokenProps = z.object({ connectionId: id });
 
@@ -216,10 +238,93 @@ function registerAttachmentTools(server: McpServer, database: Database, identity
 	);
 }
 
+function registerOutboundTools(
+	server: McpServer,
+	database: Database,
+	identity: AgentIdentity,
+	sender: Sender,
+) {
+	server.registerTool(
+		"sendMail",
+		{
+			description:
+				"Send a new text email from an inbox with Send permission. For attachments, use an agent-created draft.",
+			annotations: outboundMutation,
+			inputSchema: z.strictObject(Object.assign({}, draftInput, { idempotencyKey: sendKey })),
+			outputSchema: sendOutcomeSchema,
+		},
+		(input) =>
+			runTool(() =>
+				sendAgentMail(
+					database,
+					identity,
+					sender,
+					Object.assign({}, input, { mode: "send" as const }),
+				),
+			),
+	);
+	server.registerTool(
+		"replyToMessage",
+		{
+			description:
+				"Send a text reply to the sender or Reply-To of a received message. Requires Reply permission. Use the local message id as replyToId.",
+			annotations: outboundMutation,
+			inputSchema: directReplyInput,
+			outputSchema: sendOutcomeSchema,
+		},
+		(input) =>
+			runTool(() =>
+				sendAgentMail(
+					database,
+					identity,
+					sender,
+					Object.assign({}, input, { mode: "reply" as const }),
+				),
+			),
+	);
+	server.registerTool(
+		"replyAllToMessage",
+		{
+			description:
+				"Send a text reply to the reply address and other visible recipients of a received message. Requires Reply All permission. Use the local message id as replyToId.",
+			annotations: outboundMutation,
+			inputSchema: directReplyInput,
+			outputSchema: sendOutcomeSchema,
+		},
+		(input) =>
+			runTool(() =>
+				sendAgentMail(
+					database,
+					identity,
+					sender,
+					Object.assign({}, input, { mode: "replyAll" as const }),
+				),
+			),
+	);
+	server.registerTool(
+		"sendDraft",
+		{
+			description:
+				"Deliver a saved draft made by this connection, including its attachments. Requires Draft and the permission matching mode. Reply drafts must match the original message's reply recipients.",
+			annotations: outboundMutation,
+			inputSchema: z.strictObject({
+				mailboxId: id,
+				draftId: id,
+				version: draftVersion,
+				mode: z.enum(["send", "reply", "replyAll"]),
+				idempotencyKey: sendKey,
+			}),
+			outputSchema: sendOutcomeSchema,
+		},
+		(input) => runTool(() => sendAgentMail(database, identity, sender, input)),
+	);
+}
+
 export async function handleAgentTools(
 	request: Request,
 	database: Database,
 	context: OAuthResourceContext<unknown>,
+	sender: Sender,
 ) {
 	const url = new URL(request.url);
 	const origin = request.headers.get("Origin");
@@ -265,15 +370,7 @@ export async function handleAgentTools(
 			description: "List the Flaremail inboxes and permissions granted to this connection.",
 			annotations: readOnly,
 			outputSchema: {
-				inboxes: z.array(
-					z.object({
-						mailboxId: id,
-						address: z.string(),
-						name: z.string(),
-						read: z.boolean(),
-						draft: z.boolean(),
-					}),
-				),
+				inboxes: z.array(agentMailboxSchema),
 			},
 		},
 		() => runTool(async () => ({ inboxes: await listAgentInboxes(database, identity) })),
@@ -363,6 +460,7 @@ export async function handleAgentTools(
 		(input) => runTool(() => updateAgentDraft(database, identity, url.origin, input)),
 	);
 	registerAttachmentTools(server, database, identity);
+	registerOutboundTools(server, database, identity, sender);
 
 	const transport = new WebStandardStreamableHTTPServerTransport({
 		enableJsonResponse: true,
@@ -389,6 +487,7 @@ export async function fetchAgentTools(
 			request,
 			database,
 			context as OAuthResourceContext<unknown>,
+			createSender(environment),
 		);
 		response.headers.set("Cache-Control", "no-store");
 		return response;

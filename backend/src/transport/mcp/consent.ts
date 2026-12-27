@@ -69,6 +69,9 @@ consent.get("/oauth/consent", async (context) => {
 				name: mailbox.name,
 				read: false,
 				draft: false,
+				send: false,
+				reply: false,
+				replyAll: false,
 			})),
 		};
 		headers.set("Content-Type", "application/json");

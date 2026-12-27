@@ -1,4 +1,4 @@
-import { AppError, type DraftInput } from "@flaremail/contracts";
+import { AppError, type DraftInput, type User } from "@flaremail/contracts";
 import { listMail, getDraft, writeDraft, readThreadText, type ThreadTextPage } from "../mail/index";
 import {
 	findRecord,
@@ -67,7 +67,7 @@ export async function readAgentThread(
 
 type AgentDraftContent = Pick<DraftInput, "mailboxId" | "to" | "cc" | "bcc" | "subject" | "text">;
 
-function renderDraftText(text: string) {
+export function renderDraftText(text: string) {
 	const escaped = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 	return `<p>${escaped.replace(/\r\n|\r|\n/g, "<br>")}</p>`;
 }
@@ -166,16 +166,25 @@ export async function requireAgentDraft(
 	input: { mailboxId: string; draftId: string },
 ) {
 	const { user, mailbox } = await requireAgentMailbox(database, identity, input.mailboxId, "draft");
+	const draft = await getOwnedAgentDraft(database, user, identity.connectionId, input);
+	return { user, mailbox, draft };
+}
+
+export async function getOwnedAgentDraft(
+	database: Executor,
+	user: User,
+	connectionId: string,
+	input: { mailboxId: string; draftId: string },
+) {
 	const owned = await findRecord(
 		database,
 		"SELECT draft_id FROM agent_drafts WHERE draft_id=? AND connection_id=?",
-		[input.draftId, identity.connectionId],
+		[input.draftId, connectionId],
 	);
 
 	if (!owned) {
 		throw new AppError("NOT_FOUND", "This connection did not create that draft.");
 	}
 
-	const draft = await getDraft(database, user, { mailboxId: input.mailboxId, id: input.draftId });
-	return { user, mailbox, draft };
+	return getDraft(database, user, { mailboxId: input.mailboxId, id: input.draftId });
 }

@@ -6,7 +6,7 @@ import {
 	estimateEncodedBodySize,
 	estimateEncodedAttachmentSize,
 } from "@flaremail/contracts";
-import type { User, Params, Result, Draft } from "@flaremail/contracts";
+import type { User, Params, Result, Draft, Mailbox } from "@flaremail/contracts";
 import type { Row } from "@libsql/client";
 import {
 	findRecord,
@@ -16,12 +16,30 @@ import {
 } from "../../platform/database/client";
 import type { Database, Executor } from "../../platform/database/client";
 import { requireMailbox } from "../mailboxes/index";
-import { findDraft, mapDraftRecord } from "./drafts";
+import { assertDraftEditable, findDraft, mapDraftRecord } from "./drafts";
 import { readBlob } from "./blobs";
 import { encodeBase64 } from "../../platform/email/sender";
 import type { Sender, OutgoingEmail } from "../../platform/email/sender";
 import { logEvent } from "../../platform/observability/log";
 type Outcome = Result<"mail.send">;
+
+export type MailToSend = Pick<
+	Draft,
+	| "mailboxId"
+	| "to"
+	| "cc"
+	| "bcc"
+	| "subject"
+	| "text"
+	| "html"
+	| "attachmentIds"
+	| "replyToMessageId"
+> & {
+	draftId?: string;
+	replyThreadId?: string;
+};
+
+type SendIdentity = Pick<Params<"mail.send">, "mailboxId" | "idempotencyKey">;
 
 function readSendOutcome(record: Row): Outcome {
 	const stale =
@@ -37,22 +55,22 @@ function readSendOutcome(record: Row): Outcome {
 
 async function loadOutgoing(
 	database: Executor,
-	draft: Draft,
+	message: MailToSend,
 	address: string,
 ): Promise<OutgoingEmail> {
-	if (!draft.to.length && !draft.cc.length && !draft.bcc.length) {
+	if (!message.to.length && !message.cc.length && !message.bcc.length) {
 		throw new AppError("VALIDATION", "Add at least one recipient.");
 	}
 
-	validateRecipients(draft);
+	validateRecipients(message);
 
-	let size = estimateEncodedBodySize(draft.subject, draft.html, draft.text);
+	let size = estimateEncodedBodySize(message.subject, message.html, message.text);
 	const attachments: OutgoingEmail["attachments"] = [];
 
-	for (const id of draft.attachmentIds) {
+	for (const attachmentId of message.attachmentIds) {
 		const blob = await findRecord(database, "SELECT * FROM blobs WHERE id=? AND draft_id=?", [
-			id,
-			draft.id,
+			attachmentId,
+			message.draftId ?? null,
 		]);
 
 		if (!blob) {
@@ -65,7 +83,7 @@ async function loadOutgoing(
 			throw new AppError("VALIDATION", "Encoded message exceeds the 5 MiB sending limit.");
 		}
 
-		const bytes = await readBlob(database, id);
+		const bytes = await readBlob(database, attachmentId);
 		attachments.push(buildOutgoingAttachment(blob, bytes));
 	}
 
@@ -75,19 +93,19 @@ async function loadOutgoing(
 
 	const headers: Record<string, string> = {};
 
-	if (draft.replyToMessageId) {
-		headers["In-Reply-To"] = draft.replyToMessageId;
-		headers.References = draft.replyToMessageId;
+	if (message.replyToMessageId) {
+		headers["In-Reply-To"] = message.replyToMessageId;
+		headers.References = message.replyToMessageId;
 	}
 
 	return {
 		from: address,
-		to: draft.to,
-		cc: draft.cc,
-		bcc: draft.bcc,
-		subject: draft.subject,
-		text: draft.text,
-		html: draft.html,
+		to: message.to,
+		cc: message.cc,
+		bcc: message.bcc,
+		subject: message.subject,
+		text: message.text,
+		html: message.html,
 		headers,
 		attachments,
 	};
@@ -95,48 +113,74 @@ async function loadOutgoing(
 
 async function recordSent(
 	transactionDatabase: Executor,
-	draft: Draft,
+	message: MailToSend,
 	address: string,
 	name: string,
 	messageId: string,
 ) {
 	const id = crypto.randomUUID();
-	const parent = draft.replyToMessageId
-		? await findRecord(
-				transactionDatabase,
-				"SELECT thread_id FROM messages WHERE mailbox_id=? AND message_id=? LIMIT 1",
-				[draft.mailboxId, draft.replyToMessageId],
-			)
-		: undefined;
+	const parent =
+		!message.replyThreadId && message.replyToMessageId
+			? await findRecord(
+					transactionDatabase,
+					"SELECT thread_id FROM messages WHERE mailbox_id=? AND message_id=? LIMIT 1",
+					[message.mailboxId, message.replyToMessageId],
+				)
+			: undefined;
 	await transactionDatabase.execute({
 		sql: "INSERT INTO messages (id,mailbox_id,thread_id,message_id,in_reply_to,subject,sender,sender_name,to_json,cc_json,bcc_json,text,html,snippet,received_at,direction,folder,unread) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'outbound','sent',0)",
 		args: [
 			id,
-			draft.mailboxId,
-			parent ? readStringField(parent, "thread_id") : id,
+			message.mailboxId,
+			message.replyThreadId ?? (parent ? readStringField(parent, "thread_id") : id),
 			messageId,
-			draft.replyToMessageId ?? "",
-			draft.subject,
+			message.replyToMessageId ?? "",
+			message.subject,
 			address,
 			name,
-			JSON.stringify(draft.to),
-			JSON.stringify(draft.cc),
-			JSON.stringify(draft.bcc),
-			draft.text,
-			draft.html,
-			draft.text.replace(/\s+/g, " ").slice(0, 240),
+			JSON.stringify(message.to),
+			JSON.stringify(message.cc),
+			JSON.stringify(message.bcc),
+			message.text,
+			message.html,
+			message.text.replace(/\s+/g, " ").slice(0, 240),
 			Date.now(),
 		],
 	});
 
-	for (const blobId of draft.attachmentIds) {
+	for (const blobId of message.attachmentIds) {
 		await transactionDatabase.execute({
 			sql: "INSERT INTO message_attachments (message_id,blob_id) VALUES (?,?)",
 			args: [id, blobId],
 		});
 	}
 
-	await transactionDatabase.execute({ sql: "DELETE FROM drafts WHERE id=?", args: [draft.id] });
+	if (message.draftId) {
+		await transactionDatabase.execute({
+			sql: "DELETE FROM drafts WHERE id=?",
+			args: [message.draftId],
+		});
+	}
+}
+
+async function requireReadyDomain(database: Executor, mailboxId: string) {
+	const domain = await findRecord(
+		database,
+		"SELECT ready FROM domains WHERE id=(SELECT domain_id FROM mailboxes WHERE id=?)",
+		[mailboxId],
+	);
+
+	if (!domain?.ready) {
+		throw new AppError("VALIDATION", "An administrator must complete domain setup before sending.");
+	}
+}
+
+function findSendAttempt(database: Executor, input: SendIdentity, userId: string) {
+	return findRecord(
+		database,
+		"SELECT * FROM send_attempts WHERE idempotency_key=? AND mailbox_id=? AND author_id=?",
+		[input.idempotencyKey, input.mailboxId, userId],
+	);
 }
 
 export async function sendMail(
@@ -146,25 +190,13 @@ export async function sendMail(
 	sender: Sender,
 ): Promise<Outcome> {
 	const mailbox = await requireMailbox(database, user, input.mailboxId);
-	const existing = await findRecord(
-		database,
-		"SELECT * FROM send_attempts WHERE idempotency_key=? AND mailbox_id=? AND author_id=?",
-		[input.idempotencyKey, input.mailboxId, user!.id],
-	);
+	const existing = await findSendAttempt(database, input, user!.id);
 
 	if (existing) {
 		return readSendOutcome(existing);
 	}
 
-	const domain = await findRecord(
-		database,
-		"SELECT ready FROM domains WHERE id=(SELECT domain_id FROM mailboxes WHERE id=?)",
-		[input.mailboxId],
-	);
-
-	if (!domain?.ready) {
-		throw new AppError("VALIDATION", "An administrator must complete domain setup before sending.");
-	}
+	await requireReadyDomain(database, input.mailboxId);
 
 	const record = await findDraft(database, input.draftId, input.mailboxId, user!.id);
 
@@ -178,37 +210,97 @@ export async function sendMail(
 		throw new AppError("CONFLICT", "Draft changed. Save and review it before sending.");
 	}
 
-	const outgoing = await loadOutgoing(database, draft, mailbox.address);
+	const message = Object.assign({}, draft, { draftId: draft.id });
+	const outgoing = await loadOutgoing(database, message, mailbox.address);
 	const reserved = await reserveSendAttempt(database, user!.id, input);
 
 	if (reserved) {
 		return reserved;
 	}
 
+	return dispatchSendAttempt(database, sender, input.idempotencyKey, message, mailbox, outgoing);
+}
+
+export async function sendAuthorizedMail(
+	database: Database,
+	sender: Sender,
+	input: SendIdentity & { fingerprint: string },
+	authorize: (transaction: Executor) => Promise<{ mailbox: Mailbox; user: User }>,
+	prepareMessage: (transaction: Executor, mailbox: Mailbox, user: User) => Promise<MailToSend>,
+): Promise<Outcome> {
+	const reservation = await runInTransaction(database, async (transaction) => {
+		const { mailbox, user } = await authorize(transaction);
+		const existing = await findSendAttempt(transaction, input, user.id);
+
+		if (existing) {
+			if (existing.agent_request_fingerprint !== input.fingerprint) {
+				throw new AppError(
+					"CONFLICT",
+					"This idempotency key was already used for a different request.",
+				);
+			}
+
+			return { outcome: readSendOutcome(existing) };
+		}
+
+		await requireReadyDomain(transaction, mailbox.id);
+		const message = await prepareMessage(transaction, mailbox, user);
+
+		if (message.draftId) {
+			await assertDraftEditable(transaction, message.draftId);
+		}
+
+		const outgoing = await loadOutgoing(transaction, message, mailbox.address);
+		await recordPendingSend(transaction, input, user.id, message.draftId, input.fingerprint);
+		return { message, mailbox, outgoing };
+	});
+
+	if (reservation.outcome) {
+		return reservation.outcome;
+	}
+
+	return dispatchSendAttempt(
+		database,
+		sender,
+		input.idempotencyKey,
+		reservation.message,
+		reservation.mailbox,
+		reservation.outgoing,
+	);
+}
+
+async function dispatchSendAttempt(
+	database: Database,
+	sender: Sender,
+	attemptId: string,
+	message: MailToSend,
+	mailbox: Mailbox,
+	outgoing: OutgoingEmail,
+): Promise<Outcome> {
 	let providerId: string;
 
 	try {
 		const accepted = await sender.send(outgoing);
 		providerId = accepted.messageId;
 	} catch (error) {
-		return recordProviderFailure(database, input.idempotencyKey, error);
+		return recordProviderFailure(database, attemptId, error, Boolean(message.draftId));
 	}
 
 	try {
 		await runInTransaction(database, async (transactionDatabase) => {
-			await recordSent(transactionDatabase, draft, mailbox.address, mailbox.name, providerId);
+			await recordSent(transactionDatabase, message, mailbox.address, mailbox.name, providerId);
 			await transactionDatabase.execute({
 				sql: "UPDATE send_attempts SET status='sent',message_id=?,updated_at=? WHERE idempotency_key=?",
-				args: [providerId, Date.now(), input.idempotencyKey],
+				args: [providerId, Date.now(), attemptId],
 			});
 		});
 	} catch {
-		logEvent("send.persistence_failed", { attemptId: input.idempotencyKey, providerId });
+		logEvent("send.persistence_failed", { attemptId, providerId });
 
 		try {
 			await database.execute({
 				sql: "UPDATE send_attempts SET status='unknown',message_id=?,error='Provider accepted; local persistence failed.',updated_at=? WHERE idempotency_key=?",
-				args: [providerId, Date.now(), input.idempotencyKey],
+				args: [providerId, Date.now(), attemptId],
 			});
 		} catch {
 			/* Keep the reservation: never automatically resend an accepted message. */
@@ -242,12 +334,34 @@ async function reserveSendAttempt(database: Database, userId: string, input: Par
 			throw new AppError("CONFLICT", "Draft changed. Save and review it before sending.");
 		}
 
-		const now = Date.now();
-		await transactionDatabase.execute({
-			sql: "INSERT INTO send_attempts (idempotency_key,draft_id,mailbox_id,author_id,status,created_at,updated_at) VALUES (?,?,?,?,'pending',?,?)",
-			args: [input.idempotencyKey, input.draftId, input.mailboxId, userId, now, now],
-		});
+		await recordPendingSend(transactionDatabase, input, userId, input.draftId);
 		return null;
+	});
+}
+
+async function recordPendingSend(
+	database: Executor,
+	input: SendIdentity,
+	userId: string,
+	draftId?: string,
+	fingerprint?: string,
+) {
+	const now = Date.now();
+	// Direct sends have no draft to lock, but the attempt table requires a unique draft reference.
+	const draftReference = draftId ?? `mcp-direct:${crypto.randomUUID()}`;
+	await database.execute({
+		sql: `INSERT INTO send_attempts
+			(idempotency_key,draft_id,mailbox_id,author_id,status,created_at,updated_at,agent_request_fingerprint)
+			VALUES (?,?,?,?,'pending',?,?,?)`,
+		args: [
+			input.idempotencyKey,
+			draftReference,
+			input.mailboxId,
+			userId,
+			now,
+			now,
+			fingerprint ?? null,
+		],
 	});
 }
 
@@ -255,6 +369,7 @@ async function recordProviderFailure(
 	database: Database,
 	attemptId: string,
 	error: unknown,
+	hasDraft: boolean,
 ): Promise<Outcome> {
 	const code = error instanceof Error && "code" in error ? String(error.code) : "";
 	const rejected = [
@@ -274,7 +389,7 @@ async function recordProviderFailure(
 	].includes(code);
 	const status = rejected ? "failed" : "unknown";
 	const message = rejected
-		? `Provider rejected this message (${code}). Your draft is safe.`
+		? `Provider rejected this message (${code}).${hasDraft ? " Your draft is safe." : ""}`
 		: "Delivery outcome is unknown. Check provider logs before sending a new message.";
 	await database.execute({
 		sql: "UPDATE send_attempts SET status=?,error=?,updated_at=? WHERE idempotency_key=?",
@@ -283,17 +398,14 @@ async function recordProviderFailure(
 	return { status, messageId: null, error: message };
 }
 
-function validateRecipients(draft: Draft) {
-	const allRecipients = draft.to.concat(draft.cc, draft.bcc);
+function validateRecipients(message: MailToSend) {
+	const allRecipients = message.to.concat(message.cc, message.bcc);
 
 	if (allRecipients.some((recipient) => !email.safeParse(recipient).success)) {
 		throw new AppError("VALIDATION", "Check the recipient email addresses before sending.");
 	}
 
-	const visibleRecipients = draft.to.length + draft.cc.length;
-	const recipientCount = visibleRecipients + draft.bcc.length;
-
-	if (recipientCount > 50) {
+	if (allRecipients.length > 50) {
 		throw new AppError("VALIDATION", "A message may have at most 50 recipients.");
 	}
 }

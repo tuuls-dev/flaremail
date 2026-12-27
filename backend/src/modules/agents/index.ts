@@ -10,6 +10,7 @@ export {
 	type AgentIdentity,
 } from "./connections";
 export { searchAgentMail, readAgentThread, createAgentDraft, updateAgentDraft } from "./mail";
+export { sendAgentMail } from "./outbound";
 export {
 	listAgentMessageAttachments,
 	readAgentAttachmentChunk,

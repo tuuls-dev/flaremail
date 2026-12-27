@@ -3,9 +3,10 @@ import { applyMigrations as applyMigratromMigrations } from "migratrom";
 import { libsqlAdapter } from "migratrom/adapters/sqlite";
 import { baselineMigration, migrationDialect } from "../migrations/baseline";
 import { agentConnectionsMigration } from "../migrations/agent-connections";
+import { agentOutboundMigration } from "../migrations/agent-outbound";
 import { readScriptDatabaseConfiguration } from "./database";
 
-const migrations = [baselineMigration, agentConnectionsMigration];
+const migrations = [baselineMigration, agentConnectionsMigration, agentOutboundMigration];
 
 export async function migrateDatabase({ url, authToken } = readScriptDatabaseConfiguration()) {
 	const databaseUrl = new URL(url);

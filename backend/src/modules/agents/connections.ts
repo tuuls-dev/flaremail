@@ -1,4 +1,14 @@
-import { AppError, type AgentConnection, type AgentGrant, type User } from "@flaremail/contracts";
+import {
+	AppError,
+	agentPermissions,
+	hasAgentPermissions,
+	type AgentConnection,
+	type AgentGrant,
+	type AgentGrantInput,
+	type AgentPermission,
+	type User,
+} from "@flaremail/contracts";
+import type { Row } from "@libsql/client";
 import {
 	findRecord,
 	readNumberField,
@@ -18,6 +28,17 @@ export interface AgentIdentity {
 	clientId: string;
 }
 
+function readGrant(record: Row, mailboxId: string): AgentGrant {
+	return {
+		mailboxId,
+		read: Boolean(record.can_read),
+		draft: Boolean(record.can_draft),
+		send: Boolean(record.can_send),
+		reply: Boolean(record.can_reply),
+		replyAll: Boolean(record.can_reply_all),
+	};
+}
+
 export async function findAgentUser(database: Executor, identity: AgentIdentity) {
 	const record = await findRecord(
 		database,
@@ -33,18 +54,17 @@ export async function requireAgentMailbox(
 	database: Executor,
 	identity: AgentIdentity,
 	mailboxId: string,
-	permission: "read" | "draft",
+	...permissions: [AgentPermission, ...AgentPermission[]]
 ) {
 	const user = await findAgentUser(database, identity);
 	const grant = await findRecord(
 		database,
-		"SELECT can_read,can_draft FROM agent_mailbox_grants WHERE connection_id=? AND mailbox_id=?",
+		"SELECT * FROM agent_mailbox_grants WHERE connection_id=? AND mailbox_id=?",
 		[identity.connectionId, mailboxId],
 	);
-	const permissionField = permission === "read" ? "can_read" : "can_draft";
-	const canAccess = grant && readNumberField(grant, permissionField);
+	const current = grant && readGrant(grant, mailboxId);
 
-	if (!user || !canAccess) {
+	if (!user || !current || !permissions.every((permission) => current[permission])) {
 		throw new AppError("FORBIDDEN", "This connection does not have access to that inbox.");
 	}
 
@@ -56,7 +76,7 @@ export async function listAgentConnections(database: Database, user: User) {
 	const { mailboxes } = await listWorkspace(database, user);
 	const accessibleMailboxes = new Map(mailboxes.map((mailbox) => [mailbox.id, mailbox]));
 	const result = await database.execute({
-		sql: `SELECT c.id,c.client_name,c.client_host,c.created_at,g.mailbox_id,g.can_read,g.can_draft
+		sql: `SELECT c.id,c.client_name,c.client_host,c.created_at,g.*
 		FROM agent_connections c LEFT JOIN agent_mailbox_grants g ON g.connection_id=c.id
 		WHERE c.user_id=? AND c.revoked_at IS NULL ORDER BY c.created_at DESC,c.id,g.mailbox_id`,
 		args: [user.id],
@@ -75,13 +95,12 @@ export async function listAgentConnections(database: Database, user: User) {
 		const mailbox = accessibleMailboxes.get(readStringField(record, "mailbox_id"));
 
 		if (mailbox) {
-			connection.mailboxes.push({
-				mailboxId: mailbox.id,
-				address: mailbox.address,
-				name: mailbox.name,
-				read: Boolean(record.can_read),
-				draft: Boolean(record.can_draft),
-			});
+			connection.mailboxes.push(
+				Object.assign(readGrant(record, mailbox.id), {
+					address: mailbox.address,
+					name: mailbox.name,
+				}),
+			);
 		}
 
 		connections.set(connectionId, connection);
@@ -99,7 +118,7 @@ export async function listAgentInboxes(database: Database, identity: AgentIdenti
 
 	const { mailboxes } = await listWorkspace(database, user);
 	const result = await database.execute({
-		sql: "SELECT mailbox_id,can_read,can_draft FROM agent_mailbox_grants WHERE connection_id=?",
+		sql: "SELECT * FROM agent_mailbox_grants WHERE connection_id=?",
 		args: [identity.connectionId],
 	});
 	const grants = new Map(
@@ -109,19 +128,20 @@ export async function listAgentInboxes(database: Database, identity: AgentIdenti
 		const grant = grants.get(mailbox.id);
 		return grant
 			? [
-					{
-						mailboxId: mailbox.id,
+					Object.assign(readGrant(grant, mailbox.id), {
 						address: mailbox.address,
 						name: mailbox.name,
-						read: Boolean(grant.can_read),
-						draft: Boolean(grant.can_draft),
-					},
+					}),
 				]
 			: [];
 	});
 }
 
-export async function validateAgentGrants(database: Database, user: User, grants: AgentGrant[]) {
+export async function validateAgentGrants(
+	database: Database,
+	user: User,
+	grants: AgentGrantInput[],
+) {
 	const { mailboxes } = await listWorkspace(database, user);
 	const mailboxIds = new Set(mailboxes.map((mailbox) => mailbox.id));
 	const uniqueGrants = new Set(grants.map((grant) => grant.mailboxId));
@@ -129,7 +149,7 @@ export async function validateAgentGrants(database: Database, user: User, grants
 	if (
 		!grants.length ||
 		uniqueGrants.size !== grants.length ||
-		grants.some((grant) => !mailboxIds.has(grant.mailboxId) || (!grant.read && !grant.draft))
+		grants.some((grant) => !mailboxIds.has(grant.mailboxId) || !hasAgentPermissions(grant))
 	) {
 		throw new AppError("VALIDATION", "Choose permissions for inboxes you can access.");
 	}
@@ -139,7 +159,7 @@ export async function createAgentConnection(
 	database: Database,
 	user: User,
 	client: { id: string; name: string; host: string },
-	grants: AgentGrant[],
+	grants: AgentGrantInput[],
 	connectionId: string,
 ) {
 	await validateAgentGrants(database, user, grants);
@@ -149,12 +169,15 @@ export async function createAgentConnection(
 			args: [connectionId, user.id, client.id, client.name, client.host, Date.now()],
 		});
 		await Promise.all(
-			grants.map((grant) =>
-				transaction.execute({
-					sql: "INSERT INTO agent_mailbox_grants (connection_id,mailbox_id,can_read,can_draft) VALUES (?,?,?,?)",
-					args: [connectionId, grant.mailboxId, Number(grant.read), Number(grant.draft)],
-				}),
-			),
+			grants.map((grant) => {
+				const values = agentPermissions.map((permission) => (grant[permission] ? 1 : 0));
+				return transaction.execute({
+					sql: `INSERT INTO agent_mailbox_grants
+						(connection_id,mailbox_id,can_read,can_draft,can_send,can_reply,can_reply_all)
+						VALUES (?,?,?,?,?,?,?)`,
+					args: [connectionId, grant.mailboxId, ...values],
+				});
+			}),
 		);
 		await recordAuditEvent(transaction, user.id, null, "agent.connect", connectionId);
 	});
@@ -182,22 +205,35 @@ export async function reduceAgentGrant(
 	database: Database,
 	userId: string,
 	connectionId: string,
-	grant: AgentGrant,
+	grant: AgentGrantInput,
 ) {
 	await runInTransaction(database, async (transaction) => {
-		const args = [Number(grant.read), Number(grant.draft), connectionId, grant.mailboxId];
-		const updated = await transaction.execute({
-			sql: `UPDATE agent_mailbox_grants SET can_read=?,can_draft=?
-			WHERE connection_id=? AND mailbox_id=? AND can_read>=? AND can_draft>=?
-			AND EXISTS (SELECT 1 FROM agent_connections WHERE id=? AND user_id=? AND revoked_at IS NULL)`,
-			args: [...args, Number(grant.read), Number(grant.draft), connectionId, userId],
-		});
+		const record = await findRecord(
+			transaction,
+			`SELECT g.* FROM agent_mailbox_grants g JOIN agent_connections c ON c.id=g.connection_id
+				WHERE g.connection_id=? AND g.mailbox_id=? AND c.user_id=? AND c.revoked_at IS NULL`,
+			[connectionId, grant.mailboxId, userId],
+		);
+		const current = record && readGrant(record, grant.mailboxId);
 
-		if (!updated.rowsAffected) {
+		if (
+			!current ||
+			agentPermissions.some((permission) => grant[permission] && !current[permission])
+		) {
 			throw new AppError("FORBIDDEN", "Reconnect the agent to grant new permissions.");
 		}
 
-		if (!grant.read && !grant.draft) {
+		const remaining = agentPermissions.map(
+			(permission) => grant[permission] ?? current[permission],
+		);
+
+		if (remaining.some(Boolean)) {
+			await transaction.execute({
+				sql: `UPDATE agent_mailbox_grants SET can_read=?,can_draft=?,can_send=?,can_reply=?,can_reply_all=?
+					WHERE connection_id=? AND mailbox_id=?`,
+				args: [...remaining.map(Number), connectionId, grant.mailboxId],
+			});
+		} else {
 			await transaction.execute({
 				sql: "DELETE FROM agent_mailbox_grants WHERE connection_id=? AND mailbox_id=?",
 				args: [connectionId, grant.mailboxId],

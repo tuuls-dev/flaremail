@@ -1,4 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import Database from "libsql";
+import { applyMigrations as applyMigrationList } from "migratrom";
+import { libsqlAdapter } from "migratrom/adapters/sqlite";
+import { agentConnectionsMigration } from "../../migrations/agent-connections";
+import { baselineMigration, migrationDialect } from "../../migrations/baseline";
+import { applyMigrations } from "../../scripts/migrate";
 import { parseDevelopmentDatabaseConfiguration, resetDatabase } from "../../scripts/reset-devdb";
 import { createTestFixture, createTestMailbox, testPassword } from "./helpers";
 
@@ -6,6 +12,52 @@ const developmentConfiguration = [
 	"TURSO_DATABASE_URL=libsql://flaremail-development-team.turso.io",
 	"TURSO_AUTH_TOKEN=example-test-token",
 ].join("\n");
+
+it("upgrades existing connections without granting new outbound access", async () => {
+	const legacy = new Database(":memory:");
+
+	try {
+		const db = libsqlAdapter(legacy);
+		await db.withTransaction(() =>
+			applyMigrationList([baselineMigration, agentConnectionsMigration], {
+				db,
+				dialect: migrationDialect,
+			}),
+		);
+		legacy.exec(`
+			INSERT INTO users (id,email,name,password_hash,created_at)
+				VALUES ('user','user@example.net','User','unused',0);
+			INSERT INTO organizations (id,name,created_at) VALUES ('org','Org',0);
+			INSERT INTO domains (id,org_id,name) VALUES ('domain','org','example.net');
+			INSERT INTO mailboxes (id,org_id,domain_id,address,name)
+				VALUES ('mailbox','org','domain','inbox@example.net','Inbox');
+			INSERT INTO agent_connections (id,user_id,client_id,client_name,client_host,created_at)
+				VALUES ('connection','user','client','Client','example.net',0);
+			INSERT INTO agent_mailbox_grants (connection_id,mailbox_id,can_read,can_draft)
+				VALUES ('connection','mailbox',1,1);
+			INSERT INTO send_attempts (idempotency_key,draft_id,mailbox_id,author_id,status,created_at,updated_at)
+				VALUES ('legacy-key','draft','mailbox','user','sent',0,0);
+		`);
+
+		await applyMigrations(legacy);
+		expect(legacy.prepare("SELECT * FROM agent_mailbox_grants").get()).toMatchObject({
+			connection_id: "connection",
+			mailbox_id: "mailbox",
+			can_read: 1,
+			can_draft: 1,
+			can_send: 0,
+			can_reply: 0,
+			can_reply_all: 0,
+		});
+		expect(legacy.prepare("SELECT * FROM send_attempts").get()).toMatchObject({
+			idempotency_key: "legacy-key",
+			status: "sent",
+			agent_request_fingerprint: null,
+		});
+	} finally {
+		legacy.close();
+	}
+});
 
 describe("development database reset", () => {
 	it("reads the development configuration without using shell database overrides", () => {
@@ -70,6 +122,7 @@ describe("development database reset", () => {
 			expect(migrationHistory).toEqual([
 				{ id: 1, parent_id: null },
 				{ id: 2, parent_id: 1 },
+				{ id: 3, parent_id: 2 },
 			]);
 			const foreignKeyViolations = await fixture.database.execute("PRAGMA foreign_key_check");
 			expect(foreignKeyViolations.rows).toHaveLength(0);

@@ -4,6 +4,12 @@ export const CHUNK_SIZE = 256 * 1024;
 export const MAX_MESSAGE_SIZE = 5 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 32;
 
+export const sendOutcomeSchema = z.object({
+	status: z.enum(["pending", "sent", "failed", "unknown"]),
+	messageId: z.string().nullable(),
+	error: z.string().nullable(),
+});
+
 export function estimateEncodedBodySize(subject: string, html: string, text: string) {
 	const content = html + text + subject;
 	return new TextEncoder().encode(content).length + 4096;

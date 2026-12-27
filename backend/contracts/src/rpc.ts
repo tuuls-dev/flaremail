@@ -3,13 +3,14 @@ import { id, name, email, password, sessionSchema } from "./identity.ts";
 import { organizationSchema, memberSchema, auditSchema } from "./organizations.ts";
 import { domainSchema } from "./domains.ts";
 import { mailboxSchema, grantSchema } from "./mailboxes.ts";
-import { agentConnectionSchema, agentGrantSchema } from "./agent-connections.ts";
+import { agentConnectionSchema, agentGrantInputSchema } from "./agent-connections.ts";
 import {
 	attachmentSchema,
 	labelSchema,
 	folderSchema,
 	messageSummarySchema,
 	messageSchema,
+	sendOutcomeSchema,
 	draftSchema,
 	draftInputSchema,
 	CHUNK_SIZE,
@@ -86,7 +87,10 @@ export const queries = {
 } as const;
 export const mutations = {
 	"agents.revoke": defineMethod(z.object({ connectionId: id }), ok),
-	"agents.reduceGrant": defineMethod(z.object({ connectionId: id, grant: agentGrantSchema }), ok),
+	"agents.reduceGrant": defineMethod(
+		z.object({ connectionId: id, grant: agentGrantInputSchema }),
+		ok,
+	),
 	"instance.setup": defineMethod(
 		z.object({ instanceName: name, name, email, password }),
 		sessionSchema,
@@ -220,11 +224,7 @@ export const mutations = {
 			version: z.number().int().min(1),
 			idempotencyKey: z.uuid(),
 		}),
-		z.object({
-			status: z.enum(["pending", "sent", "failed", "unknown"]),
-			messageId: z.string().nullable(),
-			error: z.string().nullable(),
-		}),
+		sendOutcomeSchema,
 	),
 } as const;
 export type QueryName = keyof typeof queries;

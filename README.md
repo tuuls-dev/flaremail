@@ -107,7 +107,7 @@ Application defaults live in [`wrangler.jsonc`](wrangler.jsonc). Put development
 
 ## Connect agents
 
-Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can search and read mail without marking it as read, retrieve attachments, and save drafts with attachments. MCP does not expose a send tool. You can send a saved draft yourself in webmail.
+Connect any client that supports remote MCP over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) with [OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Each connection gets access only to the inboxes and actions you select. Agents can read mail without marking it as read, save drafts with attachments, and deliver mail if you grant Send, Reply, or Reply All. These are separate permissions for each inbox and are off for existing connections until you reconnect and grant them.
 
 ### Ask your agent to connect
 
@@ -121,10 +121,19 @@ Transport: Streamable HTTP. Authentication: OAuth.
 
 Add this as a custom remote MCP server if you can. If I need to configure it myself, show me the steps for this client. If custom remote MCP with OAuth isn't supported, tell me what is missing.
 
-When Flaremail asks for consent, let me sign in and choose which inboxes and permissions to grant. Once connected, call listInboxes and report the available inboxes and permissions. Don't read any messages or create a draft during setup. This server doesn't offer an email send tool.
+When Flaremail asks for consent, let me sign in and choose which inboxes and permissions to grant. Once connected, call listInboxes and report the available inboxes and permissions. Don't read messages, create drafts, send email, or reply during setup.
 ```
 
 To change access later, use **Agent connections** to reduce permissions or revoke a connection. To add permissions, reconnect and approve the new access. Revocation blocks future calls but does not remove data the client already received.
+
+### Send and reply over MCP
+
+- **Send:** Use `sendMail` with an inbox that has **Send** permission. Pass `to`, optional `cc` and `bcc`, `subject`, and plain `text`.
+- **Reply:** Use `replyToMessage` with **Reply** permission and pass the received message's local ID as `replyToId` and the reply as plain `text`. Flaremail sends to Reply-To or the sender.
+- **Reply All:** Use `replyAllToMessage` with **Reply All** permission and the same inputs as a reply. Flaremail also includes the original visible To and Cc recipients, excluding the sending inbox and duplicates. It never adds Bcc recipients.
+- **Send a draft:** Use `sendDraft` with the draft ID, latest version, and `mode` (`send`, `reply`, or `replyAll`). It requires **Draft** and the matching outbound permission. The draft must have been created by this connection. For reply modes, put the reply address in To and any additional visible recipients in Cc, with none in Bcc. Saved attachments are included.
+
+All four tools require `mailboxId` and a UUID `idempotencyKey`. If a request times out or returns `pending`, reuse the same key and inputs to check its outcome without sending again. If the outcome is `unknown`, check delivery logs before attempting a new send. You can still review and send drafts yourself in webmail.
 
 ### Use attachments over MCP
 
@@ -132,7 +141,7 @@ To change access later, use **Agent connections** to reduce permissions or revok
 - **Upload:** Create a draft, then call `beginDraftAttachment` with the filename and total size in bytes. Use the returned upload ID and chunk size to send zero-based chunks with `uploadDraftAttachmentChunk`. Encode each chunk separately as base64; only the last may be shorter. For an empty file, skip the chunk calls. Call `finishDraftAttachment` with the draft's last known version to make the file visible in webmail.
 - **Reuse:** With both read and draft permissions, call `copyAttachmentToDraft` to copy a message attachment into a draft made by the same connection in that inbox. Copying and finalizing an upload both return the new draft version; use it for the next draft edit.
 
-Existing read and draft grants include attachments. Transfers use tool data, not a client-specific file picker or a public download link. The normal encoded email size limit still applies when you send in webmail.
+Existing read and draft grants include attachments. Transfers use tool data, not a client-specific file picker or a public download link. The normal encoded email size limit applies to both MCP and webmail.
 
 ### Enable the MCP endpoint
 
@@ -142,7 +151,7 @@ If the MCP server URL is missing, an instance operator needs to enable it. To ge
 Help me enable Flaremail's MCP endpoint on my Cloudflare deployment. Inspect the repository and identify the target Worker and public HTTPS origin. Use cf, if installed, for Cloudflare account and KV tasks; use the repository's existing Wrangler deployment workflow. Help me apply the database migrations, configure a dedicated OAUTH_KV binding and set MCP_ORIGIN to the public origin. Confirm the target environment before changing a deployment or database. After deployment, give me the MCP URL and verify that it advertises OAuth.
 ```
 
-1. Run the database migrations for the deployment, including the agent connections migration.
+1. Run the database migrations for the deployment, including the agent connections and outbound permissions migrations, before deploying the Worker.
 2. Create a [Workers KV namespace](https://developers.cloudflare.com/kv/get-started/) for OAuth state. Add its ID to the deployment's Wrangler config and set the exact public origin where users sign in:
 
    ```jsonc

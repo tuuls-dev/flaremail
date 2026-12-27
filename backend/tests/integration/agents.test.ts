@@ -1,10 +1,16 @@
 import { expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
 import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
-import { CHUNK_SIZE, type AgentGrant, type Attachment, type Result } from "@flaremail/contracts";
+import {
+	CHUNK_SIZE,
+	type AgentGrantInput,
+	type Attachment,
+	type Result,
+} from "@flaremail/contracts";
 import { createAgentConnection } from "../../src/modules/agents/index";
 import { createMailbox, setGrant } from "../../src/modules/mailboxes/index";
 import { getDraft, ingestEmail, readThread, saveDraft } from "../../src/modules/mail/index";
+import type { OutgoingEmail } from "../../src/platform/email/sender";
 import { handleAgentTools } from "../../src/transport/mcp/tools";
 import { createTestFixture, createTestMailbox } from "./helpers";
 
@@ -46,7 +52,7 @@ function createToolSession(
 			},
 			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
 		});
-		const response = await handleAgentTools(request, fixture.database, context);
+		const response = await handleAgentTools(request, fixture.database, context, fixture.sender);
 
 		if (!response.ok) {
 			return { status: response.status };
@@ -100,6 +106,10 @@ it("scopes inbox tools, protects draft ownership and versions, and applies revoc
 		"uploadDraftAttachmentChunk",
 		"finishDraftAttachment",
 		"copyAttachmentToDraft",
+		"sendMail",
+		"replyToMessage",
+		"replyAllToMessage",
+		"sendDraft",
 	]);
 	const listed = await invokeMcp("tools/call", { name: "listInboxes", arguments: {} });
 	expect(listed.result?.structuredContent.inboxes).toEqual([
@@ -109,6 +119,9 @@ it("scopes inbox tools, protects draft ownership and versions, and applies revoc
 			address: mailbox.address,
 			read: true,
 			draft: true,
+			send: false,
+			reply: false,
+			replyAll: false,
 		},
 	]);
 	const otherInbox = await invokeMcp("tools/call", {
@@ -185,11 +198,12 @@ type UploadReference = { uploadId: string; chunkSize: number };
 type SavedAttachment = DraftReference & { attachment: Attachment };
 
 const draftContent = { to: ["reader@example.com"], subject: "Files", text: "See attached." };
+type SendOutcome = Result<"mail.send">;
 
 async function createToolCaller(
 	fixture: Fixture,
 	mailboxId: string,
-	permissions: Pick<AgentGrant, "read" | "draft"> = { read: true, draft: true },
+	permissions: Omit<AgentGrantInput, "mailboxId"> = { read: true, draft: true },
 ) {
 	const connectionId = crypto.randomUUID();
 	const grant = Object.assign({ mailboxId }, permissions);
@@ -206,6 +220,359 @@ async function createToolCaller(
 
 	return { callTool, connectionId };
 }
+
+async function deliverReplyTarget(fixture: Fixture, address: string) {
+	const messageId = `<${crypto.randomUUID()}@example.net>`;
+	const source = [
+		"From: sender@example.net",
+		"Reply-To: replies@example.net",
+		`To: ${address}, visible@example.net`,
+		"CC: VISIBLE@example.net, copied@example.net, replies@example.net",
+		"BCC: hidden@example.net",
+		"Subject: Thread subject",
+		`Message-ID: ${messageId}`,
+		"",
+		"Incoming message.",
+	].join("\r\n");
+	const { id } = await ingestEmail(fixture.database, new TextEncoder().encode(source), {
+		from: "sender@example.net",
+		to: address,
+	});
+	return { id, messageId };
+}
+
+it("enforces independent send, reply, and reply-all grants and threads replies without reading mail", async () => {
+	const delivered: OutgoingEmail[] = [];
+	const fixture = await createTestFixture({
+		async send(message) {
+			delivered.push(message);
+			return { messageId: `<sent-${delivered.length}@example.net>` };
+		},
+	});
+	const { mailbox, organization, domain } = await createTestMailbox(fixture);
+	const otherMailbox = await createMailbox(fixture.database, fixture.admin, {
+		orgId: organization.id,
+		domainId: domain.id,
+		localPart: "private",
+		name: "Other inbox",
+	});
+	const parent = await deliverReplyTarget(fixture, mailbox.address);
+	const otherParent = await deliverReplyTarget(fixture, otherMailbox.address);
+	const sendOnly = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: false,
+		send: true,
+	});
+	const replyOnly = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: false,
+		reply: true,
+	});
+	const replyAllOnly = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: false,
+		replyAll: true,
+	});
+	const send = Object.assign({}, draftContent, { idempotencyKey: crypto.randomUUID() });
+	const reply = { replyToId: parent.id, text: "<Reply>", idempotencyKey: crypto.randomUUID() };
+	const replyAll = Object.assign({}, reply, { idempotencyKey: crypto.randomUUID() });
+
+	expect((await sendOnly.callTool("replyToMessage", reply)).isError).toBe(true);
+	expect((await sendOnly.callTool("replyAllToMessage", replyAll)).isError).toBe(true);
+	expect((await replyOnly.callTool("sendMail", send)).isError).toBe(true);
+	expect((await replyOnly.callTool("replyAllToMessage", replyAll)).isError).toBe(true);
+	expect((await replyAllOnly.callTool("sendMail", send)).isError).toBe(true);
+	expect((await replyAllOnly.callTool("replyToMessage", reply)).isError).toBe(true);
+	expect((await replyOnly.callTool("readThread", { threadId: parent.id })).isError).toBe(true);
+	const outsideInbox = Object.assign({}, reply, { replyToId: otherParent.id });
+	expect((await replyOnly.callTool("replyToMessage", outsideInbox)).isError).toBe(true);
+	const override = Object.assign({}, reply, { to: ["override@example.net"] });
+	expect((await replyOnly.callTool("replyToMessage", override)).isError).toBe(true);
+	expect(delivered).toHaveLength(0);
+
+	expect((await sendOnly.callTool<SendOutcome>("sendMail", send)).structuredContent.status).toBe(
+		"sent",
+	);
+	expect(
+		(await replyOnly.callTool<SendOutcome>("replyToMessage", reply)).structuredContent.status,
+	).toBe("sent");
+	expect(
+		(await replyAllOnly.callTool<SendOutcome>("replyAllToMessage", replyAll)).structuredContent
+			.status,
+	).toBe("sent");
+	const headers = { "In-Reply-To": parent.messageId, References: parent.messageId };
+	expect(delivered).toMatchObject([
+		{ from: mailbox.address, to: draftContent.to, headers: {} },
+		{
+			to: ["replies@example.net"],
+			cc: [],
+			bcc: [],
+			subject: "Re: Thread subject",
+			html: "<p>&lt;Reply&gt;</p>",
+			headers,
+		},
+		{
+			to: ["replies@example.net"],
+			cc: ["visible@example.net", "copied@example.net"],
+			bcc: [],
+			headers,
+		},
+	]);
+	const { rows } = await fixture.database.execute({
+		sql: "SELECT direction, folder, unread FROM messages WHERE thread_id=? ORDER BY direction",
+		args: [parent.id],
+	});
+	expect(rows.map(({ direction, folder, unread }) => [direction, folder, unread])).toEqual([
+		["inbound", "inbox", 1],
+		["outbound", "sent", 0],
+		["outbound", "sent", 0],
+	]);
+});
+
+it("removes outbound grants independently and cannot add them without reconnecting", async () => {
+	const fixture = await createTestFixture();
+	const { mailbox } = await createTestMailbox(fixture);
+	const parent = await deliverReplyTarget(fixture, mailbox.address);
+	const { callTool, connectionId } = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: false,
+		send: true,
+		reply: true,
+		replyAll: true,
+	});
+	const readDraft = { mailboxId: mailbox.id, read: false, draft: false };
+	const removed = await fixture.invokeRpc("agents.reduceGrant", {
+		connectionId,
+		grant: Object.assign({}, readDraft, { reply: false }),
+	});
+	expect(removed.body.error).toBeUndefined();
+	const expected = { read: false, draft: false, send: true, reply: false, replyAll: true };
+	const listed = await callTool<{ inboxes: unknown[] }>("listInboxes");
+	expect(listed.structuredContent.inboxes[0]).toMatchObject(expected);
+	const settings = await fixture.invokeRpc("agents.list", {}, { endpoint: "queries" });
+	expect(settings.body.result).toMatchObject({ connections: [{ mailboxes: [expected] }] });
+
+	const reply = { replyToId: parent.id, text: "Reply", idempotencyKey: crypto.randomUUID() };
+	expect((await callTool("replyToMessage", reply)).isError).toBe(true);
+	expect((await callTool<SendOutcome>("replyAllToMessage", reply)).structuredContent.status).toBe(
+		"sent",
+	);
+	const restored = await fixture.invokeRpc("agents.reduceGrant", {
+		connectionId,
+		grant: Object.assign({}, readDraft, { reply: true }),
+	});
+	expect(restored.body.error?.data).toEqual({ kind: "FORBIDDEN" });
+});
+
+it("sends owned, versioned drafts with attachments and returns the same outcome after deletion", async () => {
+	const delivered: OutgoingEmail[] = [];
+	const fixture = await createTestFixture({
+		async send(message) {
+			delivered.push(message);
+			return { messageId: "<saved-draft@example.net>" };
+		},
+	});
+	const { mailbox } = await createTestMailbox(fixture);
+	const owner = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: true,
+		send: true,
+	});
+	const other = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: true,
+		send: true,
+	});
+	const draftOnly = await createToolCaller(fixture, mailbox.id, { read: false, draft: true });
+	const created = await owner.callTool<DraftReference>("createDraft", draftContent);
+	const draft = created.structuredContent;
+	const { structuredContent: upload } = await owner.callTool<UploadReference>(
+		"beginDraftAttachment",
+		{
+			draftId: draft.draftId,
+			filename: "hello.txt",
+			size: 3,
+		},
+	);
+	const attachment = { draftId: draft.draftId, uploadId: upload.uploadId };
+	await owner.callTool(
+		"uploadDraftAttachmentChunk",
+		Object.assign({}, attachment, { base64: "YWJj", index: 0 }),
+	);
+	const { structuredContent: saved } = await owner.callTool<SavedAttachment>(
+		"finishDraftAttachment",
+		Object.assign({}, attachment, { version: draft.version }),
+	);
+	const request = {
+		draftId: draft.draftId,
+		version: saved.version,
+		mode: "send",
+		idempotencyKey: crypto.randomUUID(),
+	};
+	const draftWithoutSend = await draftOnly.callTool<DraftReference>("createDraft", draftContent);
+	const unpermitted = Object.assign({}, request, {
+		draftId: draftWithoutSend.structuredContent.draftId,
+		version: 1,
+	});
+
+	expect((await draftOnly.callTool("sendDraft", unpermitted)).isError).toBe(true);
+	expect((await other.callTool("sendDraft", request)).isError).toBe(true);
+	expect(
+		(await owner.callTool("sendDraft", Object.assign({}, request, { version: draft.version })))
+			.isError,
+	).toBe(true);
+	expect(delivered).toHaveLength(0);
+
+	const sent = await owner.callTool<SendOutcome>("sendDraft", request);
+	expect(sent.structuredContent.status).toBe("sent");
+	expect((await owner.callTool<SendOutcome>("sendDraft", request)).structuredContent).toEqual(
+		sent.structuredContent,
+	);
+	expect(delivered).toHaveLength(1);
+	expect(delivered[0].attachments).toMatchObject([{ filename: "hello.txt", content: "YWJj" }]);
+	await expect(
+		getDraft(fixture.database, fixture.admin, { mailboxId: mailbox.id, id: draft.draftId }),
+	).rejects.toThrow("Draft not found");
+
+	const later = await owner.callTool<DraftReference>("createDraft", draftContent);
+	await fixture.invokeRpc("agents.reduceGrant", {
+		connectionId: owner.connectionId,
+		grant: { mailboxId: mailbox.id, read: false, draft: false },
+	});
+	const withoutDraft = Object.assign({}, request, {
+		draftId: later.structuredContent.draftId,
+		version: 1,
+		idempotencyKey: crypto.randomUUID(),
+	});
+	expect((await owner.callTool("sendDraft", withoutDraft)).isError).toBe(true);
+	expect((await owner.callTool("sendDraft", request)).isError).toBe(true);
+});
+
+it("requires matching reply permissions and original recipients when delivering threaded drafts", async () => {
+	const fixture = await createTestFixture();
+	const { mailbox } = await createTestMailbox(fixture);
+	const parent = await deliverReplyTarget(fixture, mailbox.address);
+	const { callTool } = await createToolCaller(fixture, mailbox.id, {
+		read: true,
+		draft: true,
+		send: true,
+		replyAll: true,
+	});
+	const content = Object.assign({}, draftContent, {
+		to: ["replies@example.net"],
+		replyToId: parent.id,
+	});
+	const { structuredContent: replyDraft } = await callTool<DraftReference>("createDraft", content);
+	const request = {
+		draftId: replyDraft.draftId,
+		version: replyDraft.version,
+		idempotencyKey: crypto.randomUUID(),
+	};
+	expect((await callTool("sendDraft", Object.assign({}, request, { mode: "send" }))).isError).toBe(
+		true,
+	);
+	expect((await callTool("sendDraft", Object.assign({}, request, { mode: "reply" }))).isError).toBe(
+		true,
+	);
+	expect(
+		(await callTool("sendDraft", Object.assign({}, request, { mode: "replyAll" }))).isError,
+	).toBe(true);
+	const wrongRecipients = Object.assign({}, content, replyDraft, {
+		bcc: ["hidden@example.net"],
+		cc: ["visible@example.net", "copied@example.net"],
+	});
+	const { structuredContent: edited } = await callTool<DraftReference>(
+		"updateDraft",
+		wrongRecipients,
+	);
+	const invalid = Object.assign({}, request, { version: edited.version, mode: "replyAll" });
+	expect((await callTool("sendDraft", invalid)).isError).toBe(true);
+	const { structuredContent: fixed } = await callTool<DraftReference>(
+		"updateDraft",
+		Object.assign({}, content, edited, { cc: ["visible@example.net", "copied@example.net"] }),
+	);
+	const result = await callTool<SendOutcome>(
+		"sendDraft",
+		Object.assign({}, request, { version: fixed.version, mode: "replyAll" }),
+	);
+	expect(result.structuredContent).toMatchObject({ status: "sent" });
+	const { rows } = await fixture.database.execute({
+		sql: "SELECT thread_id,in_reply_to FROM messages WHERE mailbox_id=? AND direction='outbound'",
+		args: [mailbox.id],
+	});
+	expect(rows[0]).toMatchObject({ thread_id: parent.id, in_reply_to: parent.messageId });
+});
+
+it("replays pending, sent, rejected, and uncertain delivery outcomes without sending twice", async () => {
+	let notifyStarted!: () => void;
+	const started = new Promise<void>((resolve) => {
+		notifyStarted = resolve;
+	});
+	let releaseSend!: () => void;
+	const waitForRelease = new Promise<void>((resolve) => {
+		releaseSend = resolve;
+	});
+	const attempts: string[] = [];
+	const fixture = await createTestFixture({
+		async send(message) {
+			attempts.push(message.subject);
+
+			if (message.subject === "Rejected") {
+				throw Object.assign(new Error("Rejected by provider"), { code: "E_VALIDATION_ERROR" });
+			}
+
+			if (message.subject === "Uncertain") {
+				throw new Error("Connection lost");
+			}
+
+			notifyStarted();
+			await waitForRelease;
+			return { messageId: "<unique-delivery@example.net>" };
+		},
+	});
+	const { mailbox } = await createTestMailbox(fixture);
+	const { callTool } = await createToolCaller(fixture, mailbox.id, {
+		read: false,
+		draft: false,
+		send: true,
+	});
+	const request = Object.assign({}, draftContent, { idempotencyKey: crypto.randomUUID() });
+	const first = callTool<SendOutcome>("sendMail", request);
+
+	try {
+		await Promise.race([started, first]);
+		const pending = await callTool<SendOutcome>("sendMail", request);
+		expect(pending.structuredContent.status).toBe("pending");
+		const conflict = await callTool("sendMail", Object.assign({}, request, { text: "Changed" }));
+		expect(conflict.isError).toBe(true);
+		expect(attempts).toEqual([draftContent.subject]);
+	} finally {
+		releaseSend();
+	}
+
+	const completed = (await first).structuredContent;
+	expect(completed.status).toBe("sent");
+	expect((await callTool<SendOutcome>("sendMail", request)).structuredContent).toEqual(completed);
+	const rejected = Object.assign({}, request, {
+		subject: "Rejected",
+		idempotencyKey: crypto.randomUUID(),
+	});
+	const failed = await callTool<SendOutcome>("sendMail", rejected);
+	expect(failed.structuredContent.status).toBe("failed");
+	expect((await callTool<SendOutcome>("sendMail", rejected)).structuredContent).toEqual(
+		failed.structuredContent,
+	);
+	const uncertain = Object.assign({}, request, {
+		subject: "Uncertain",
+		idempotencyKey: crypto.randomUUID(),
+	});
+	const unknown = await callTool<SendOutcome>("sendMail", uncertain);
+	expect(unknown.structuredContent.status).toBe("unknown");
+	expect((await callTool<SendOutcome>("sendMail", uncertain)).structuredContent).toEqual(
+		unknown.structuredContent,
+	);
+	expect(attempts).toEqual([draftContent.subject, "Rejected", "Uncertain"]);
+});
 
 async function deliverAttachmentMessage(
 	fixture: Fixture,

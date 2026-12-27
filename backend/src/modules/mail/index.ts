@@ -34,5 +34,5 @@ export {
 	copyStoredAttachment,
 	mapAttachmentRecord,
 } from "./blobs";
-export { sendMail } from "./send";
+export { sendMail, sendAuthorizedMail, type MailToSend } from "./send";
 export { ingestEmail } from "./ingest";
