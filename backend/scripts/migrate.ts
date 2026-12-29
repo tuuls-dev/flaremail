@@ -4,9 +4,15 @@ import { libsqlAdapter } from "migratrom/adapters/sqlite";
 import { baselineMigration, migrationDialect } from "../migrations/baseline";
 import { agentConnectionsMigration } from "../migrations/agent-connections";
 import { agentOutboundMigration } from "../migrations/agent-outbound";
+import { administrationDomainMigration } from "../migrations/administration-domain";
 import { readScriptDatabaseConfiguration } from "./database";
 
-const migrations = [baselineMigration, agentConnectionsMigration, agentOutboundMigration];
+const migrations = [
+	baselineMigration,
+	agentConnectionsMigration,
+	agentOutboundMigration,
+	administrationDomainMigration,
+];
 
 export async function migrateDatabase({ url, authToken } = readScriptDatabaseConfiguration()) {
 	const databaseUrl = new URL(url);

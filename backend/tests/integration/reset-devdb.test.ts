@@ -40,6 +40,11 @@ it("upgrades existing connections without granting new outbound access", async (
 		`);
 
 		await applyMigrations(legacy);
+		expect(
+			legacy.prepare("SELECT administration_domain FROM domains WHERE id='domain'").get(),
+		).toMatchObject({
+			administration_domain: 0,
+		});
 		expect(legacy.prepare("SELECT * FROM agent_mailbox_grants").get()).toMatchObject({
 			connection_id: "connection",
 			mailbox_id: "mailbox",
@@ -123,6 +128,7 @@ describe("development database reset", () => {
 				{ id: 1, parent_id: null },
 				{ id: 2, parent_id: 1 },
 				{ id: 3, parent_id: 2 },
+				{ id: 4, parent_id: 3 },
 			]);
 			const foreignKeyViolations = await fixture.database.execute("PRAGMA foreign_key_check");
 			expect(foreignKeyViolations.rows).toHaveLength(0);

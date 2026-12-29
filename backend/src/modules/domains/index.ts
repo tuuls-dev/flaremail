@@ -1,1 +1,1 @@
-export { createDomain, updateDomain, listDomains } from "./service";
+export { createDomain, updateDomain, listDomains, setAdministrationDomain } from "./service";

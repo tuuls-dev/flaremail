@@ -51,6 +51,16 @@
 			setupOpen = false;
 		}
 	}
+
+	async function setAdministrationDomain(domain: Domain) {
+		const domainId = domain.administrationDomain ? null : domain.id;
+		const message = domainId ? "Administration domain selected" : "Administration domain cleared";
+		await runAdminAction(
+			() => mutate("domains.setAdministration", { orgId, domainId }),
+			onrefresh,
+			message,
+		);
+	}
 </script>
 
 <section class="panel">
@@ -75,8 +85,16 @@
 								: "Cloudflare configuration needed"}</small
 						>
 					</div>
+					{#if domain.administrationDomain}<span class="badge">Administration domain</span>{/if}
 					<span class:success={domain.ready} class:warning={!domain.ready} class="badge"
 						>{domain.ready ? "Ready" : "Setup needed"}</span
+					><button
+						class="button small subtle"
+						disabled={!domain.ready}
+						onclick={() => setAdministrationDomain(domain)}
+						>{domain.administrationDomain
+							? "Clear administration"
+							: "Set for administration"}</button
 					><button class="button small subtle" onclick={() => openSetup(domain)}
 						>Setup <Icon name="chevronRight" size={13} /></button
 					><button

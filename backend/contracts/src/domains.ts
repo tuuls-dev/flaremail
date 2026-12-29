@@ -4,5 +4,6 @@ export const domainSchema = z.object({
 	orgId: z.string(),
 	name: z.string(),
 	ready: z.boolean(),
+	administrationDomain: z.boolean(),
 });
 export type Domain = z.infer<typeof domainSchema>;

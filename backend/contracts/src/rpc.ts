@@ -135,6 +135,7 @@ export const mutations = {
 		domainSchema,
 	),
 	"domains.ready": defineMethod(z.object({ orgId: id, id, ready: z.boolean() }), ok),
+	"domains.setAdministration": defineMethod(z.object({ orgId: id, domainId: id.nullable() }), ok),
 	"domains.remove": defineMethod(z.object({ orgId: id, id }), ok),
 	"mailboxes.create": defineMethod(
 		z.object({

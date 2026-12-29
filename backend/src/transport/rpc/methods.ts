@@ -19,7 +19,7 @@ import {
 	resetPassword,
 } from "../../modules/organizations/index";
 import { readOrganizationOverview } from "../../modules/organizations/index";
-import { createDomain, updateDomain } from "../../modules/domains/index";
+import { createDomain, updateDomain, setAdministrationDomain } from "../../modules/domains/index";
 import {
 	createMailbox,
 	updateMailbox,
@@ -146,6 +146,9 @@ const definitions = [
 	),
 	bindMethod("domains.ready", (context, params) =>
 		updateDomain(context.database, context.user, params),
+	),
+	bindMethod("domains.setAdministration", (context, params) =>
+		setAdministrationDomain(context.database, context.user, params),
 	),
 	bindMethod("domains.remove", (context, params) =>
 		updateDomain(context.database, context.user, params, true),

@@ -12,6 +12,7 @@ export function mapDomainRecord(record: Row) {
 		orgId: readStringField(record, "org_id"),
 		name: readStringField(record, "name"),
 		ready: Boolean(record.ready),
+		administrationDomain: Boolean(record.administration_domain),
 	};
 }
 
@@ -38,7 +39,54 @@ export async function createDomain(
 		});
 		await recordAuditEvent(transactionDatabase, actor.id, orgId, "domain.create", name);
 	});
-	return { id, orgId, name, ready: false };
+	return { id, orgId, name, ready: false, administrationDomain: false };
+}
+
+export async function setAdministrationDomain(
+	database: Database,
+	user: User | null,
+	input: { orgId: string; domainId: string | null },
+) {
+	const actor = await requireOrgAdmin(database, user, input.orgId);
+	await runInTransaction(database, async (transactionDatabase) => {
+		if (input.domainId) {
+			const domain = await findRecord(
+				transactionDatabase,
+				"SELECT ready FROM domains WHERE id=? AND org_id=?",
+				[input.domainId, input.orgId],
+			);
+
+			if (!domain) {
+				throw new AppError("NOT_FOUND", "Domain not found.");
+			}
+
+			if (!domain.ready) {
+				throw new AppError("CONFLICT", "Only a ready domain can be selected for administration.");
+			}
+		}
+
+		await transactionDatabase.execute({
+			sql: "UPDATE domains SET administration_domain=0 WHERE org_id=? AND administration_domain=1",
+			args: [input.orgId],
+		});
+
+		if (input.domainId) {
+			await transactionDatabase.execute({
+				sql: "UPDATE domains SET administration_domain=1 WHERE id=? AND org_id=?",
+				args: [input.domainId, input.orgId],
+			});
+		}
+
+		const auditTarget = input.domainId ?? "";
+		await recordAuditEvent(
+			transactionDatabase,
+			actor.id,
+			input.orgId,
+			"domain.administration",
+			auditTarget,
+		);
+	});
+	return { ok: true as const };
 }
 
 export async function updateDomain(
@@ -51,12 +99,19 @@ export async function updateDomain(
 	await runInTransaction(database, async (transactionDatabase) => {
 		const domain = await findRecord(
 			transactionDatabase,
-			"SELECT id FROM domains WHERE id=? AND org_id=?",
+			"SELECT id, administration_domain FROM domains WHERE id=? AND org_id=?",
 			[input.id, input.orgId],
 		);
 
 		if (!domain) {
 			throw new AppError("NOT_FOUND", "Domain not found.");
+		}
+
+		if (domain.administration_domain && (remove || input.ready === false)) {
+			throw new AppError(
+				"CONFLICT",
+				"Clear or change the administration domain before removing it or marking it not ready.",
+			);
 		}
 
 		if (remove) {
