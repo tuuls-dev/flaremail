@@ -132,8 +132,13 @@ export class ComposeModel {
 			clearTimeout(this.saveTimer);
 		}
 
-		this.saveTimer = setTimeout(() => {
-			void this.save().catch(() => {});
+		this.saveTimer = setTimeout(async () => {
+			try {
+				await this.save();
+			} catch (error) {
+				this.saveStatus = "error";
+				this.errorMessage = describeError(error);
+			}
 		}, 900);
 	}
 	async loadAttachmentDetails() {

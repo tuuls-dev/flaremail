@@ -37,7 +37,8 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 		try {
 			await navigator.clipboard.writeText(setupPrompt);
 			toast.success("Setup prompt copied. Paste it into your agent.");
-		} catch {
+		} catch (error) {
+			toast.error(describeError(error));
 			showSetupPrompt = true;
 		}
 	}

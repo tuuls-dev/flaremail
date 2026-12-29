@@ -294,15 +294,23 @@ async function dispatchSendAttempt(
 				args: [providerId, Date.now(), attemptId],
 			});
 		});
-	} catch {
-		logEvent("send.persistence_failed", { attemptId, providerId });
+	} catch (error) {
+		logEvent("send.persistence_failed", {
+			attemptId,
+			providerId,
+			errorType: error instanceof Error ? error.name : "unknown",
+		});
 
 		try {
 			await database.execute({
 				sql: "UPDATE send_attempts SET status='unknown',message_id=?,error='Provider accepted; local persistence failed.',updated_at=? WHERE idempotency_key=?",
 				args: [providerId, Date.now(), attemptId],
 			});
-		} catch {
+		} catch (error) {
+			logEvent("send.reservation_update_failed", {
+				attemptId,
+				errorType: error instanceof Error ? error.name : "unknown",
+			});
 			/* Keep the reservation: never automatically resend an accepted message. */
 		}
 

@@ -59,7 +59,8 @@ function readSafeHref(token: string) {
 		}
 
 		return href;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof TypeError)) throw error;
 		return null;
 	}
 }

@@ -56,6 +56,13 @@ export class MailboxModel {
 	async loadWorkspace() {
 		this.workspace = await query("workspace.list", {});
 	}
+	private async refreshWorkspace() {
+		try {
+			await this.loadWorkspace();
+		} catch (error) {
+			this.errorMessage = describeError(error);
+		}
+	}
 	private resetScopeState(scope: MailScope) {
 		const changedMailbox = this.scope?.mailboxId !== scope.mailboxId;
 		const previousListKey = buildListKey(this.scope);
@@ -204,7 +211,7 @@ export class MailboxModel {
 		this.labels = [];
 		this.selected = [];
 		this.threadError = message;
-		void this.loadWorkspace().catch(() => {});
+		void this.refreshWorkspace();
 	}
 	async loadConversation(scope: MailScope, preserveMessages = false) {
 		const threadVersion = ++this.threadVersion;

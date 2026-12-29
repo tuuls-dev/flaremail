@@ -125,7 +125,8 @@ export async function dispatchRpc(
 
 	try {
 		decodedBody = decoder.decode(new Uint8Array(body));
-	} catch {
+	} catch (error) {
+		logEvent("rpc.parse_error", { errorType: error instanceof Error ? error.name : "unknown" });
 		return encodeResponse(createErrorResponse(null, -32700, "Parse error"));
 	}
 

@@ -18,7 +18,7 @@
 		"demo:seed": "bun backend/scripts/seed.ts",
 		"build": "cd frontend && cf build",
 		"check": "bun backend/scripts/check-boundaries.ts && bun run types && tsc -p backend/tsconfig.json --noEmit && svelte-check --workspace frontend --tsconfig ./tsconfig.json",
-		"test": "bun test backend frontend/src",
+		"test": "bun test backend frontend/src scripts/lint",
 		"lint": "bun oxlint && bun oxfmt --check && bun check",
 		"format": "oxfmt",
 		"types": "cd frontend && cf workers types",

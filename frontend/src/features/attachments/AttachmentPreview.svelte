@@ -42,19 +42,21 @@
 		}
 
 		returnTarget = currentSelection.trigger;
+		const attachmentId = currentSelection.attachment.id;
 		const request = new AbortController();
 		controller = request;
-		void readAttachment(currentMailboxId, currentSelection.attachment.id, request.signal)
-			.then((attachment) => {
-				if (!request.signal.aborted) {
-					file = attachment;
-				}
-			})
-			.catch((error: unknown) => {
-				if (!request.signal.aborted) {
-					errorMessage = describeError(error);
-				}
-			});
+
+		async function loadPreview() {
+			try {
+				const attachment = await readAttachment(currentMailboxId, attachmentId, request.signal);
+
+				if (!request.signal.aborted) file = attachment;
+			} catch (error) {
+				if (!request.signal.aborted) errorMessage = describeError(error);
+			}
+		}
+
+		void loadPreview();
 		return () => request.abort();
 	});
 

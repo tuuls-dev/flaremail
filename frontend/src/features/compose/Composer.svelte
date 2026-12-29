@@ -70,7 +70,8 @@
 				try {
 					await model.save();
 					return true;
-				} catch {
+				} catch (error) {
+					model.errorMessage = describeError(error);
 					return false;
 				}
 			},
@@ -142,7 +143,8 @@
 
 			await model.save();
 			onclose();
-		} catch {
+		} catch (error) {
+			model.errorMessage = describeError(error);
 			closeUnsavedOpen = true;
 		} finally {
 			closing = false;

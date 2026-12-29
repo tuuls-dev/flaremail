@@ -4,6 +4,10 @@
 		{
 			"name": "eslint-js",
 			"specifier": "oxlint-plugin-eslint"
+		},
+		{
+			"name": "error-handling",
+			"specifier": "./scripts/lint/error-handling.js"
 		}
 	],
 	"categories": {
@@ -13,7 +17,12 @@
 	"rules": {
 		"curly": ["error", "multi-line"],
 		"oxc/no-rest-spread-properties": "error",
-		"complexity": ["error", { "max": 10 }],
+		"complexity": [
+			"error",
+			{
+				"max": 10
+			}
+		],
 		"no-nested-ternary": "error",
 		"@stylistic/padding-line-between-statements": [
 			"error",
@@ -54,7 +63,9 @@
 				"selector": ":matches(CallExpression, NewExpression) > :matches(BinaryExpression, LogicalExpression, ConditionalExpression).arguments",
 				"message": "Extract inline operations into meaningfully named variables before passing them as arguments."
 			}
-		]
+		],
+		"error-handling/handle-caught-error": "error",
+		"error-handling/no-promise-catch": "error"
 	},
 	"env": {
 		"builtin": true

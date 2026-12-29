@@ -91,7 +91,8 @@ consent.post("/oauth/consent", bodyLimit({ maxSize: 32 * 1024 }), async (context
 		return context.json({ error: "Consent must be submitted from Flaremail." }, 403);
 	}
 
-	const body = await context.req.json().catch(() => null);
+	const body = await readConsentBody(context.req.raw);
+
 	const decision = agentConsentDecisionSchema.safeParse(body);
 
 	if (!decision.success) {
@@ -157,6 +158,15 @@ consent.post("/oauth/consent", bodyLimit({ maxSize: 32 * 1024 }), async (context
 		database.close();
 	}
 });
+
+async function readConsentBody(request: Request) {
+	try {
+		return await request.json();
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		return null;
+	}
+}
 
 function createConsentResponse(redirectTo: string, headers: Headers) {
 	// The SPA navigates the top-level page. A fetch redirect to the OAuth client would require CORS.
