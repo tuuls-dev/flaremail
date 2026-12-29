@@ -284,7 +284,6 @@ When Flaremail asks for consent, let me sign in and choose which inboxes and per
 						>{/if}
 				{/each}
 			</fieldset>
-			<p class="dialog-note">You can remove access here. To add it back, reconnect the agent.</p>
 			<div class="form-actions">
 				<button class="button" onclick={() => (accessEditor = null)}>Cancel</button><button
 					class="button primary"
